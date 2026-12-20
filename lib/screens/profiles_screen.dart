@@ -36,8 +36,16 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
   }
 
   Future<void> _add() async {
-    final created = await showDialog<bool>(context: context, builder: (_) => const _NewProfileDialog());
+    final created = await showDialog<bool>(context: context, builder: (_) => const _ProfileDialog());
     if (created == true) await ref.read(sessionProvider.notifier).refresh();
+  }
+
+  Future<void> _edit(Profile p) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ProfileDialog(existing: p),
+    );
+    if (changed == true) await ref.read(sessionProvider.notifier).refresh();
   }
 
   @override
@@ -111,7 +119,12 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
                   runSpacing: 16,
                   children: [
                     for (final p in me.profiles)
-                      _ProfileCard(p, busy: _busyId == p.id, onEnter: () => _enter(p)),
+                      _ProfileCard(
+                        p,
+                        busy: _busyId == p.id,
+                        onEnter: () => _enter(p),
+                        onEdit: () => _edit(p),
+                      ),
                     if (me.profiles.length < 6) _AddCard(onTap: _add),
                   ],
                 ),
@@ -137,11 +150,12 @@ const _avatarColors = [
 ];
 
 class _ProfileCard extends StatelessWidget {
-  const _ProfileCard(this.p, {required this.busy, required this.onEnter});
+  const _ProfileCard(this.p, {required this.busy, required this.onEnter, required this.onEdit});
 
   final Profile p;
   final bool busy;
   final VoidCallback onEnter;
+  final VoidCallback onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -153,18 +167,29 @@ class _ProfileCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 56,
-              height: 56,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(colors: [a, b]),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                p.displayName.characters.first.toUpperCase(),
-                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [a, b]),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    p.displayName.characters.first.toUpperCase(),
+                    style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Sửa hồ sơ',
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined, color: C.sub),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             Text(p.displayName, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
@@ -214,19 +239,24 @@ class _AddCard extends StatelessWidget {
   );
 }
 
-class _NewProfileDialog extends ConsumerStatefulWidget {
-  const _NewProfileDialog();
+/// Adding a learner, or ([existing]) changing or deleting one.
+class _ProfileDialog extends ConsumerStatefulWidget {
+  const _ProfileDialog({this.existing});
+
+  final Profile? existing;
 
   @override
-  ConsumerState<_NewProfileDialog> createState() => _NewProfileDialogState();
+  ConsumerState<_ProfileDialog> createState() => _ProfileDialogState();
 }
 
-class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
-  final _name = TextEditingController();
-  final _year = TextEditingController();
-  int? _grade;
+class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
+  late final _name = TextEditingController(text: widget.existing?.displayName ?? '');
+  late final _year = TextEditingController(text: widget.existing?.birthYear.toString() ?? '');
+  late int? _grade = widget.existing?.grade;
   String? _error;
   bool _busy = false;
+
+  bool get _editing => widget.existing != null;
 
   @override
   void dispose() {
@@ -248,7 +278,49 @@ class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
     }
     setState(() => _busy = true);
     try {
-      await ref.read(apiProvider).createProfile(_name.text.trim(), year, _grade);
+      final api = ref.read(apiProvider);
+      if (_editing) {
+        await api.updateProfile(widget.existing!.id, _name.text.trim(), year, _grade);
+      } else {
+        await api.createProfile(_name.text.trim(), year, _grade);
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      setState(() {
+        _busy = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  Future<void> _delete() async {
+    final p = widget.existing!;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: Colors.white,
+        title: Text('Xoá hồ sơ ${p.displayName}?', style: const TextStyle(fontWeight: FontWeight.w800)),
+        content: const SizedBox(
+          width: 400,
+          child: Text(
+            'Hồ sơ sẽ không còn trong danh sách và con không vào học bằng hồ sơ này được nữa. '
+            'Nếu cần lấy lại, phụ huynh liên hệ Học cùng.',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Hủy')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: C.bad),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Xoá hồ sơ'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiProvider).deleteProfile(p.id);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       setState(() {
@@ -262,7 +334,10 @@ class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
   Widget build(BuildContext context) => AlertDialog(
     scrollable: true,
     backgroundColor: Colors.white,
-    title: const Text('Hồ sơ của con', style: TextStyle(fontWeight: FontWeight.w800)),
+    title: Text(
+      _editing ? 'Sửa hồ sơ' : 'Hồ sơ của con',
+      style: const TextStyle(fontWeight: FontWeight.w800),
+    ),
     content: SizedBox(
       width: 400,
       child: Column(
@@ -304,8 +379,17 @@ class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
       ),
     ),
     actions: [
+      if (_editing)
+        TextButton(
+          onPressed: _busy ? null : _delete,
+          style: TextButton.styleFrom(foregroundColor: C.bad),
+          child: const Text('Xoá hồ sơ'),
+        ),
       TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hủy')),
-      BrandButton(label: _busy ? 'Đang tạo…' : 'Tạo hồ sơ', onPressed: _busy ? null : _save),
+      BrandButton(
+        label: _busy ? (_editing ? 'Đang lưu…' : 'Đang tạo…') : (_editing ? 'Lưu' : 'Tạo hồ sơ'),
+        onPressed: _busy ? null : _save,
+      ),
     ],
   );
 }

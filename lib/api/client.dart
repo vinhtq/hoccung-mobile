@@ -141,6 +141,13 @@ class ApiClient {
   Future<Profile> createProfile(String name, int birthYear, int? grade) async => Profile.fromJson(
     await post('/profiles', {'display_name': name, 'birth_year': birthYear, 'grade': grade}) as Json,
   );
+  Future<Profile> updateProfile(String id, String name, int birthYear, int? grade) async => Profile.fromJson(
+    await _send('PATCH', '/profiles/$id', {'display_name': name, 'birth_year': birthYear, 'grade': grade})
+        as Json,
+  );
+
+  /// Deletes the learner (the screen asks to confirm). A soft delete: the server keeps the data.
+  Future<void> deleteProfile(String id) => _send('DELETE', '/profiles/$id');
   Future<void> activateProfile(String id) => post('/profiles/$id/activate');
   Future<void> deactivateProfile() => post('/profiles/deactivate');
 

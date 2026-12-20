@@ -27,7 +27,7 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObserver {
   // The build method watches the session, so this is current whenever the screen draws.
   Profile? get learner => ref.read(sessionProvider).learner;
 
@@ -62,6 +62,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     preloadMascot(const [Mood.idle, Mood.chao, Mood.dangNghi, Mood.dangNoi]);
     _load();
   }
@@ -105,7 +106,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
-  double _inset = 0; // keyboard height last frame
+  // The keyboard's height, read from the window: inside the shell's Scaffold, MediaQuery reports
+  // no keyboard (the Scaffold has already made room for it), so the screen listens for it here.
+  double _keyboard = 0;
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    final view = View.of(context);
+    final keyboard = view.viewInsets.bottom / view.devicePixelRatio;
+    if (keyboard == _keyboard) return;
+    final rising = keyboard > _keyboard;
+    setState(() => _keyboard = keyboard);
+    if (rising) {
+      // The keyboard is sliding up, a little each frame: follow it, or the newest message ends up
+      // hidden under it and the learner has to scroll down after every tap on the text box.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
+    }
+  }
 
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -339,6 +359,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Voice.instance.stopListening();
     Voice.instance.stopSpeaking();
     _sleepTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _nudgeTimer?.cancel();
     _text.dispose();
     _scroll.dispose();
@@ -351,16 +372,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.watch(sessionProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
     // With the on-screen keyboard up, little height is left: drop the header and shrink the
-    // composer so the conversation stays visible, and keep its newest message in view.
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    final typing = inset > 0;
-    if (inset > _inset) {
-      // The keyboard is sliding up: follow it every frame, or the newest message ends up under it.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      });
-    }
-    _inset = inset;
+    // composer so the conversation stays visible (didChangeMetrics keeps the newest message in view).
+    final typing = _keyboard > 0;
     return Row(
       children: [
         if (wide) SizedBox(width: 290, child: _sidePanel()),
@@ -634,6 +647,7 @@ class _TurnMeter extends StatelessWidget {
     final out = b.tier == null;
     final used = saver ? b.saverUsed : b.fullUsed;
     final limit = saver ? b.saverLimit : b.fullLimit;
+    final unlimited = limit >= 100000; // a test account (backend Family.unlimited)
     final (fg, bg) = out
         ? (C.bad, C.badBg)
         : saver
@@ -650,12 +664,14 @@ class _TurnMeter extends StatelessWidget {
             Text(
               out
                   ? '✦ Hết lượt AI hôm nay'
+                  : unlimited
+                  ? '✦ AI không giới hạn'
                   : saver
                   ? '✦ Tiết kiệm $used/$limit'
                   : '✦ AI hôm nay $used/$limit',
               style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 13),
             ),
-            if (!out) ...[
+            if (!out && !unlimited) ...[
               const SizedBox(width: 8),
               SizedBox(
                 width: 56,
@@ -1055,6 +1071,8 @@ class _PickSubject extends StatelessWidget {
                                 children: [
                                   Text(
                                     s.labelFor(learner),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                                   ),
                                   Text(
