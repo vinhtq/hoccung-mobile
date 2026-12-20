@@ -24,6 +24,8 @@ class LearnerShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final learner = ref.watch(sessionProvider).learner;
     final index = _tabs.indexWhere((t) => location.startsWith(t.$1));
+    // With the keyboard up the rail is short: only the tabs stay (and scroll if they must).
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
       body: SafeArea(
         child: Row(
@@ -34,52 +36,65 @@ class LearnerShell extends ConsumerWidget {
                 color: Colors.white,
                 border: Border(right: BorderSide(color: C.line)),
               ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 16),
-                  Image.asset('assets/mascot/avatar.png', width: 52, height: 52),
-                  const SizedBox(height: 4),
-                  const Text('Học cùng', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                  const SizedBox(height: 20),
-                  for (final (i, t) in _tabs.indexed)
-                    _RailButton(
-                      label: t.$2,
-                      icon: i == index ? t.$4 : t.$3,
-                      selected: i == index,
-                      onTap: () => context.go(t.$1),
+              child: typing
+                  ? ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      children: [
+                        for (final (i, t) in _tabs.indexed)
+                          _RailButton(
+                            label: t.$2,
+                            icon: i == index ? t.$4 : t.$3,
+                            selected: i == index,
+                            onTap: () => context.go(t.$1),
+                          ),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        const SizedBox(height: 16),
+                        Image.asset('assets/mascot/avatar.png', width: 52, height: 52),
+                        const SizedBox(height: 4),
+                        const Text('Học cùng', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                        const SizedBox(height: 20),
+                        for (final (i, t) in _tabs.indexed)
+                          _RailButton(
+                            label: t.$2,
+                            icon: i == index ? t.$4 : t.$3,
+                            selected: i == index,
+                            onTap: () => context.go(t.$1),
+                          ),
+                        const Spacer(),
+                        if (learner != null) ...[
+                          CircleAvatar(
+                            radius: 20,
+                            backgroundColor: const Color(0xFFFB923C),
+                            child: Text(
+                              learner.displayName.characters.first.toUpperCase(),
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              learner.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                            ),
+                          ),
+                        ],
+                        TextButton(
+                          onPressed: () => ref.read(sessionProvider.notifier).leaveLearner(),
+                          child: const Text(
+                            'Đổi người học',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12, color: C.sub, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                     ),
-                  const Spacer(),
-                  if (learner != null) ...[
-                    CircleAvatar(
-                      radius: 20,
-                      backgroundColor: const Color(0xFFFB923C),
-                      child: Text(
-                        learner.displayName.characters.first.toUpperCase(),
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Text(
-                        learner.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                      ),
-                    ),
-                  ],
-                  TextButton(
-                    onPressed: () => ref.read(sessionProvider.notifier).leaveLearner(),
-                    child: const Text(
-                      'Đổi người học',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: C.sub, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ),
             ),
             Expanded(child: child),
           ],

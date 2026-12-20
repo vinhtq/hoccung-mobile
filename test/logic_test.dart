@@ -54,6 +54,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('figures of questions: side labels, right angles and clocks', (tester) async {
+    final tri =
+        figureFromJson({
+              'type': 'geometry',
+              'points': {
+                'A': [0, 3],
+                'B': [0, 0],
+                'C': [4, 0],
+                'H': [2, 0],
+              },
+              'polygons': [
+                ['A', 'B', 'C'],
+              ],
+              'dashed': [
+                ['A', 'H'],
+              ],
+              'right_angles': [
+                ['A', 'H', 'C'],
+              ],
+              'seg_labels': [
+                ['B', 'C', '4 cm'],
+              ],
+              'hide': ['H'],
+            })!
+            as GeometrySpec;
+    expect(tri.dashed, [('A', 'H')]);
+    expect(tri.hidden, contains('H'));
+    final clock = figureFromJson({'type': 'clock', 'hour': 3, 'minute': 30})! as ClockSpec;
+    expect((clock.hour, clock.minute), (3, 30));
+    expect(figureFromJson({'type': 'graph'}), isNull);
+    expect(figureFromJson(null), isNull);
+    for (final spec in [tri, clock]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(width: 400, child: Geometry(spec: spec)),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   group('applyKey', () {
     TextEditingController at(String text, int caret) =>
         TextEditingController(text: text)..selection = TextSelection.collapsed(offset: caret);

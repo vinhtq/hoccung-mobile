@@ -10,6 +10,7 @@ import '../api/models.dart';
 import '../state/session.dart';
 import '../theme.dart';
 import 'common.dart';
+import 'geometry.dart';
 import 'ink_pad.dart';
 import 'math_keyboard.dart';
 import 'mascot.dart';
@@ -294,6 +295,15 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
               _chips(),
               const SizedBox(height: 18),
               RichMath(item.prompt, fontSize: 22, bold: true),
+              if (item.figure != null) ...[
+                const SizedBox(height: 14),
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Geometry(spec: item.figure!),
+                  ),
+                ),
+              ],
               if (item.answerFormat != null && !_isChoice) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -665,7 +675,24 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
         children: [
           const Text('Bài làm của bạn', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 12),
-          row(1, RichMath(item.prompt, fontSize: 15), label: 'Đề bài'),
+          row(
+            1,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                RichMath(item.prompt, fontSize: 15),
+                if (item.figure != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Geometry(spec: item.figure!),
+                    ),
+                  ),
+              ],
+            ),
+            label: 'Đề bài',
+          ),
           for (final (i, step) in s.steps.indexed)
             row(
               i + 2,

@@ -162,14 +162,22 @@ class ApiClient {
   Future<void> reportMessage(String id) => post('/messages/$id/report');
 
   /// Sends a learner message; the reply arrives as Server-Sent Events (start, delta, tool, done, error).
-  Stream<Json> streamMessage(String conversationId, String text) async* {
-    final req = http.Request('POST', _uri('/conversations/$conversationId/messages'))
-      ..headers.addAll({..._headers(), 'Accept': 'text/event-stream'})
-      ..body = jsonEncode({'text': text});
+  Stream<Json> streamMessage(String conversationId, String text) =>
+      _events('/conversations/$conversationId/messages', {'text': text});
+
+  /// The tutor's first message in a new session (same events). Empty when the session already has
+  /// messages or no AI turns are left.
+  Stream<Json> streamOpening(String conversationId) => _events('/conversations/$conversationId/start', null);
+
+  Stream<Json> _events(String path, Json? body) async* {
+    final req = http.Request('POST', _uri(path))
+      ..headers.addAll({..._headers(), 'Accept': 'text/event-stream'});
+    if (body != null) req.body = jsonEncode(body);
     final res = await _http.send(req);
     if (res.statusCode >= 400) {
       throw _error(res.statusCode, await res.stream.bytesToString());
     }
+    if (res.statusCode == 204) return;
     var buffer = '';
     await for (final chunk in res.stream.transform(utf8.decoder)) {
       buffer += chunk.replaceAll('\r\n', '\n');

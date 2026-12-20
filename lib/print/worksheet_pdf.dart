@@ -6,6 +6,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../api/models.dart';
 import '../util/render_widget.dart';
+import '../widgets/geometry.dart';
 import '../widgets/rich_text.dart';
 
 /// A homework set as an A4 worksheet to do on paper: every question in a numbered box with room
@@ -102,6 +103,10 @@ Widget _questionWidget(Item item) => Column(
   crossAxisAlignment: CrossAxisAlignment.start,
   children: [
     RichMath(item.prompt, fontSize: 15),
+    if (item.figure != null) ...[
+      const SizedBox(height: 6),
+      SizedBox(width: 340, child: Geometry(spec: item.figure!)),
+    ],
     if (item.choices != null)
       for (final (i, c) in item.choices!.indexed) ...[
         const SizedBox(height: 4),

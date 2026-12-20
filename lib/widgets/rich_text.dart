@@ -37,7 +37,8 @@ List<String> suggestionsOf(String text) {
       final spec = jsonDecode(m[1]!);
       if (spec is Map<String, dynamic>) {
         if (spec['type'] == 'graph') visuals.add(GraphSpec.fromJson(spec));
-        if (spec['type'] == 'geometry') visuals.add(GeometrySpec.fromJson(spec));
+        final figure = figureFromJson(spec);
+        if (figure != null) visuals.add(figure);
       }
     } catch (_) {
       // half-streamed or invalid JSON: hide it
@@ -146,7 +147,7 @@ class RichMath extends StatelessWidget {
         for (final v in visuals)
           Padding(
             padding: const EdgeInsets.only(top: 12),
-            child: v is GeometrySpec ? Geometry(spec: v) : Graph(spec: v as GraphSpec),
+            child: v is GraphSpec ? Graph(spec: v) : Geometry(spec: v),
           ),
       ],
     );

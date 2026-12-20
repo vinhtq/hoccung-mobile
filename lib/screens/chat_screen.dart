@@ -89,6 +89,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (!_conversations.any((c) => c.id == conv.id)) _conversations = [conv, ..._conversations];
         });
         _toBottom();
+        // Opened from a question: the tutor starts from the learner's own attempt.
+        if (msgs.isEmpty) await _opening(conv);
       }
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -102,6 +104,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) _act(Mood.buonNgu);
     });
   }
+
+  double _inset = 0; // keyboard height last frame
 
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -137,11 +141,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       context.go('/bai-tap/${s.homeworkId}');
       return;
     }
-    await _start(s.subject);
+    await _start(s.subject, open: s.prompt == null);
     if (_active != null && s.prompt != null) _sendText(s.prompt!);
   }
 
-  Future<void> _start(Subject s) async {
+  /// A new session; `open`: the tutor speaks first (otherwise the caller sends the first message).
+  Future<void> _start(Subject s, {bool open = true}) async {
     setState(() => _error = null);
     try {
       final c = await _api.createConversation(s);
@@ -151,7 +156,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _conversations = [c, ..._conversations];
       });
       _act(Mood.chao);
-      _focus.requestFocus();
+      if (open) await _opening(c);
     } catch (e) {
       setState(() => _error = errorText(e));
     }
@@ -168,7 +173,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _text.clear();
     final now = DateTime.now().microsecondsSinceEpoch;
     final reply = ChatMessage(id: 'live-$now', role: 'assistant', content: '', live: true);
-    final tools = <ToolState>[];
     setState(() {
       _sending = true;
       _error = null;
@@ -176,9 +180,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     _act(Mood.dangNghi);
     _toBottom();
+    await _stream(_api.streamMessage(active.id, value), reply, active, title: value);
+  }
+
+  /// The tutor speaks first in a new session (backend coach.py): no turn of the learner's is used.
+  Future<void> _opening(Conversation active) async {
+    if (_sending) return;
+    final reply = ChatMessage(id: 'live-opening', role: 'assistant', content: '', live: true);
+    setState(() {
+      _sending = true;
+      _messages = [..._messages, reply];
+    });
+    _act(Mood.dangNghi);
+    await _stream(_api.streamOpening(active.id), reply, active);
+  }
+
+  /// Shows a streamed tutor reply as it arrives.
+  Future<void> _stream(Stream<Json> events, ChatMessage reply, Conversation active, {String? title}) async {
+    _nudgeTimer?.cancel();
+    if (_nudge) setState(() => _nudge = false);
     DateTime? talkingSince;
+    var done = false;
     try {
-      await for (final ev in _api.streamMessage(active.id, value)) {
+      await for (final ev in events) {
         if (!mounted) return;
         switch (ev['type']) {
           case 'delta':
@@ -189,6 +213,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             setState(() => reply.content += ev['text'] as String);
             _toBottom();
           case 'tool':
+            final tools = [...reply.tools];
             tools.removeWhere((t) => t.name == ev['name'] && t.status == 'running');
             tools.add(
               ToolState(
@@ -198,18 +223,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 ev['output'] as String?,
               ),
             );
-            setState(() => reply.tools = [...tools]);
+            setState(() => reply.tools = tools);
           case 'done':
+            done = true;
             setState(() {
               reply
                 ..id = ev['message_id'] as String
                 ..live = false
-                ..tools = tools.where((t) => t.status == 'done').toList();
+                ..tools = reply.tools.where((t) => t.status == 'done').toList();
               _budget = Budget.fromJson(ev['budget'] as Json);
-              if (active.title == null) {
-                _conversations = [for (final c in _conversations) c.id == active.id ? c.withTitle(value) : c];
+              if (active.title == null && title != null) {
+                _conversations = [for (final c in _conversations) c.id == active.id ? c.withTitle(title) : c];
               }
             });
+            _startNudgeTimer();
             // Short answers arrive at once: let him talk for a moment before going quiet.
             final talked = talkingSince == null ? 0 : DateTime.now().difference(talkingSince).inMilliseconds;
             if (talked < 1500 && talkingSince != null) {
@@ -220,12 +247,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               _act(Mood.idle);
             }
           case 'error':
+            done = true;
             _act(Mood.idle);
             setState(() {
               _error = errorText(ApiError(503, ev['code'] as String? ?? 'ai_unavailable'));
               _messages = _messages.where((m) => !m.live).toList();
             });
         }
+      }
+      if (!done && mounted) {
+        // Nothing came (the session had already started, or no AI turns are left).
+        _act(Mood.idle);
+        setState(() => _messages = _messages.where((m) => !m.live).toList());
       }
     } catch (e) {
       if (!mounted) return;
@@ -243,6 +276,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) setState(() => _sending = false);
       _restartSleepTimer();
     }
+  }
+
+  // The learner has not answered the tutor for a while: the mascot offers help (no AI call).
+  Timer? _nudgeTimer;
+  bool _nudge = false;
+
+  void _startNudgeTimer() {
+    _nudgeTimer?.cancel();
+    _nudgeTimer = Timer(const Duration(seconds: 40), () {
+      if (!mounted || _sending || _text.text.trim().isNotEmpty || _listening || _active == null) return;
+      final last = _messages.isEmpty ? null : _messages.last;
+      if (last == null || last.isUser || last.live) return;
+      setState(() => _nudge = true);
+      _toBottom();
+    });
   }
 
   /// A tapped suggestion is sent as if the learner had typed it.
@@ -291,6 +339,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Voice.instance.stopListening();
     Voice.instance.stopSpeaking();
     _sleepTimer?.cancel();
+    _nudgeTimer?.cancel();
     _text.dispose();
     _scroll.dispose();
     _focus.dispose();
@@ -301,13 +350,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     ref.watch(sessionProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    // With the on-screen keyboard up, little height is left: drop the header and shrink the
+    // composer so the conversation stays visible, and keep its newest message in view.
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final typing = inset > 0;
+    if (inset > _inset) {
+      // The keyboard is sliding up: follow it every frame, or the newest message ends up under it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      });
+    }
+    _inset = inset;
     return Row(
       children: [
         if (wide) SizedBox(width: 290, child: _sidePanel()),
         Expanded(
           child: Column(
             children: [
-              _header(),
+              if (!typing || _active == null) _header(),
               Expanded(
                 child: _active == null
                     ? _PickSubject(
@@ -319,7 +379,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       )
                     : _conversation(learner?.displayName ?? ''),
               ),
-              if (_active != null) _composer(),
+              if (_active != null) _composer(compact: typing),
             ],
           ),
         ),
@@ -445,14 +505,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         for (final m in _messages) _Bubble(m, key: ObjectKey(m)),
         if (!_sending && _messages.isNotEmpty && !_messages.last.isUser && !_messages.last.live)
           _Suggestions(suggestionsOf(_messages.last.content), onTap: _sendText),
+        if (_nudge && !_sending) _Nudge(onTap: _sendText),
       ],
     );
   }
 
-  Widget _composer() {
+  Widget _composer({bool compact = false}) {
     final out = _budget?.tier == null && _budget != null;
     return Container(
-      padding: const EdgeInsets.fromLTRB(24, 10, 24, 12),
+      padding: EdgeInsets.fromLTRB(24, compact ? 8 : 10, 24, compact ? 8 : 12),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: C.line)),
@@ -464,7 +525,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               padding: const EdgeInsets.only(bottom: 10),
               child: Notice(_error!, tone: _error!.contains('hết lượt') ? Tone.warn : Tone.bad),
             ),
-          if (_budget?.tier == 'saver' && _error == null)
+          if (_budget?.tier == 'saver' && _error == null && !compact)
             const Padding(
               padding: EdgeInsets.only(bottom: 8),
               child: Text(
@@ -475,7 +536,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Mascot(mood: _mood, cue: _cue, size: 88),
+              Mascot(mood: _mood, cue: _cue, size: compact ? 52 : 88),
               const SizedBox(width: 12),
               Expanded(
                 child: CallbackShortcuts(
@@ -485,11 +546,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     focusNode: _focus,
                     enabled: !out,
                     minLines: 1,
-                    maxLines: 6,
+                    maxLines: compact ? 3 : 6,
                     maxLength: 4000,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     onChanged: (_) {
+                      _nudgeTimer?.cancel();
+                      if (_nudge) setState(() => _nudge = false);
                       if (_mood.asleep && !out) _act(Mood.chao);
                       _restartSleepTimer();
                     },
@@ -534,11 +597,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 6),
-          const Text(
-            'Học cùng là AI và có thể sai. Phép tính được kiểm tra bằng SymPy.',
-            style: TextStyle(fontSize: 11, color: C.sub),
-          ),
+          if (!compact) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Học cùng là AI và có thể sai. Phép tính được kiểm tra bằng SymPy.',
+              style: TextStyle(fontSize: 11, color: C.sub),
+            ),
+          ],
         ],
       ),
     );
@@ -1010,6 +1075,53 @@ class _PickSubject extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    ),
+  );
+}
+
+/// Shown when the learner has not answered the tutor for a while: help is one tap away. No AI call
+/// until they tap; the tapped words go to the tutor like typed ones.
+class _Nudge extends StatelessWidget {
+  const _Nudge({required this.onTap});
+
+  final void Function(String) onTap;
+
+  static const _asks = ['Gợi ý cho mình một chút', 'Mình chưa hiểu đề', 'Giải thích cách khác giúp mình'];
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: C.violet50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: C.violet100),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Bạn đang suy nghĩ à? Cứ từ từ nhé. Nếu thấy khó, bấm một nút để Học cùng giúp tiếp.',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final a in _asks)
+                ActionChip(
+                  label: Text(a),
+                  onPressed: () => onTap(a),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: C.violet100),
+                  labelStyle: const TextStyle(color: C.violet, fontWeight: FontWeight.w700),
+                ),
+            ],
+          ),
+        ],
       ),
     ),
   );

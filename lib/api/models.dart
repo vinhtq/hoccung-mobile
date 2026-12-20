@@ -1,5 +1,7 @@
 // JSON shapes of the hoccung-backend API (mirror of hoccung-frontend/src/lib/api.ts).
 
+import '../widgets/geometry.dart';
+
 typedef Json = Map<String, dynamic>;
 
 List<T> _list<T>(Object? v, T Function(Json) f) => (v as List? ?? const []).map((e) => f(e as Json)).toList();
@@ -204,6 +206,7 @@ class Item {
       units = (j['units'] as List?)?.cast<String>(),
       steps = j['steps'] as bool? ?? false,
       reason = j['reason'] as String?,
+      figure = figureFromJson(j['figure']),
       state = j['state'] == null ? null : ItemState.fromJson(j['state'] as Json),
       solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json);
 
@@ -222,6 +225,9 @@ class Item {
 
   /// weak | current | review
   final String? reason;
+
+  /// The picture the question is about: a [GeometrySpec] or [ClockSpec] (see widgets/geometry.dart).
+  final Object? figure;
   final ItemState? state;
   final Solution? solution;
 }
