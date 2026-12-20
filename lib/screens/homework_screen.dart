@@ -11,6 +11,7 @@ import '../theme.dart';
 import '../util/scan_pages.dart';
 import '../widgets/common.dart';
 import '../widgets/exercise_player.dart';
+import '../widgets/worksheet_dialog.dart';
 import 'scan_review_screen.dart';
 
 String _day(DateTime? d) =>
@@ -48,31 +49,23 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
   }
 
   Future<void> _create() async {
-    final count = await showDialog<int>(
+    final api = ref.read(apiProvider);
+    setState(() => _creating = true);
+    // Topics to pick from: the textbook's chapters, or the skills up to the learner's grade.
+    final (book, skills) = await (
+      api.book().then<Book?>((b) => b, onError: (_) => null),
+      api.skills().catchError((_) => <({String code, String name, int grade})>[]),
+    ).wait;
+    if (!mounted) return;
+    setState(() => _creating = false);
+    final req = await showDialog<WorksheetRequest>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('Tạo phiếu bài tập Toán'),
-        contentPadding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-        children: [
-          const Text(
-            'Học cùng chọn câu theo chỗ bạn còn yếu và bài đang học. Bạn làm trên máy, hoặc in ra giấy.',
-            style: TextStyle(color: C.sub, height: 1.5),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 10,
-            children: [
-              for (final n in const [4, 6, 8, 10])
-                OutlinedButton(onPressed: () => Navigator.pop(ctx, n), child: Text('$n câu')),
-            ],
-          ),
-        ],
-      ),
+      builder: (_) => WorksheetDialog(groups: topicGroups(book, skills)),
     );
-    if (count == null || !mounted) return;
+    if (req == null || !mounted) return;
     setState(() => _creating = true);
     try {
-      final hw = await ref.read(apiProvider).createHomework(count: count);
+      final hw = await api.createHomework(count: req.count, skills: req.skills, difficulty: req.difficulty);
       if (mounted) context.go('/bai-tap/${hw.id}');
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));

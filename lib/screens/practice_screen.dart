@@ -6,6 +6,7 @@ import '../api/client.dart';
 import '../api/models.dart';
 import '../state/session.dart';
 import '../theme.dart';
+import '../widgets/chapter_bar.dart';
 import '../widgets/common.dart';
 import '../widgets/exercise_player.dart';
 import '../widgets/mascot.dart';
@@ -79,6 +80,7 @@ class _PracticeScreenState extends ConsumerState<PracticeScreen> {
                 style: TextStyle(color: C.sub, fontSize: 14),
               ),
               const SizedBox(height: 20),
+              if (widget.skill == null) ...[const ChapterBar(), const SizedBox(height: 20)],
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 16),

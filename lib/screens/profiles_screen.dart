@@ -253,6 +253,7 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
   late final _name = TextEditingController(text: widget.existing?.displayName ?? '');
   late final _year = TextEditingController(text: widget.existing?.birthYear.toString() ?? '');
   late int? _grade = widget.existing?.grade;
+  late String _series = widget.existing?.bookSeries ?? 'kntt';
   String? _error;
   bool _busy = false;
 
@@ -280,9 +281,9 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
     try {
       final api = ref.read(apiProvider);
       if (_editing) {
-        await api.updateProfile(widget.existing!.id, _name.text.trim(), year, _grade);
+        await api.updateProfile(widget.existing!.id, _name.text.trim(), year, _grade, _series);
       } else {
-        await api.createProfile(_name.text.trim(), year, _grade);
+        await api.createProfile(_name.text.trim(), year, _grade, _series);
       }
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -373,6 +374,18 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
               for (var g = 1; g <= 12; g++) DropdownMenuItem(value: g, child: Text('Lớp $g')),
             ],
             onChanged: (g) => setState(() => _grade = g),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<String>(
+            initialValue: _series,
+            decoration: const InputDecoration(
+              labelText: 'Bộ sách Toán ở trường',
+              helperText: 'Học cùng gợi ý bài theo đúng thứ tự của bộ sách này.',
+            ),
+            items: [
+              for (final e in bookSeriesNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => _series = v ?? 'kntt'),
           ),
           if (_error != null) ...[const SizedBox(height: 14), Notice(_error!)],
         ],

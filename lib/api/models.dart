@@ -19,7 +19,8 @@ class Profile {
       subjects = j['subjects'] is List
           ? [for (final s in j['subjects'] as List) ?Subject.tryParse(s.toString())]
           : Subject.values,
-      primary = j['school_level'] == 'primary';
+      primary = j['school_level'] == 'primary',
+      bookSeries = j['book_series'] as String? ?? 'kntt';
 
   final String id;
   final String displayName;
@@ -32,6 +33,68 @@ class Profile {
 
   /// Lớp 1-5: Ngữ văn is called Tiếng Việt there.
   final bool primary;
+
+  /// The textbook series of the learner's school: kntt, ctst or cd.
+  final String bookSeries;
+}
+
+/// Textbook series a parent can pick (the backend's books.SERIES).
+const bookSeriesNames = {'kntt': 'Kết nối tri thức', 'ctst': 'Chân trời sáng tạo', 'cd': 'Cánh diều'};
+
+class BookSkill {
+  BookSkill.fromJson(Json j)
+    : code = j['code'] as String,
+      name = j['name'] as String,
+      level = j['level'] as String;
+  final String code;
+  final String name;
+  final String level; // new | weak | ok | strong
+}
+
+class BookLesson {
+  BookLesson.fromJson(Json j)
+    : n = j['n'] as int,
+      name = j['name'] as String,
+      skills = [for (final s in j['skills'] as List) BookSkill.fromJson(s as Json)];
+  final int n;
+  final String name;
+  final List<BookSkill> skills;
+}
+
+class BookChapter {
+  BookChapter.fromJson(Json j)
+    : code = j['code'] as String,
+      n = j['n'] as int,
+      name = j['name'] as String,
+      status = j['status'] as String,
+      lessons = [for (final l in j['lessons'] as List) BookLesson.fromJson(l as Json)];
+  final String code;
+  final int n;
+  final String name;
+  final String status; // done | current | upcoming
+  final List<BookLesson> lessons;
+}
+
+/// The learner's textbook for one subject, and the chapter and lesson the class is on now.
+class Book {
+  Book.fromJson(Json j)
+    : seriesName = j['series_name'] as String,
+      grade = j['grade'] as int,
+      week = j['week'] as int,
+      picked = j['picked'] as bool? ?? false,
+      currentChapter = (j['current'] as Json?)?['chapter'] as String?,
+      currentLesson = (j['current'] as Json?)?['lesson'] as int?,
+      chapters = [for (final c in j['chapters'] as List) BookChapter.fromJson(c as Json)];
+  final String seriesName;
+  final int grade;
+  final int week;
+  final bool picked; // the learner or a parent said where the class is (else: the calendar)
+  final String? currentChapter;
+  final int? currentLesson;
+  final List<BookChapter> chapters;
+
+  BookChapter? get chapter => chapters.where((c) => c.code == currentChapter).firstOrNull;
+  BookLesson? get lesson => chapter?.lessons.where((l) => l.n == currentLesson).firstOrNull;
 }
 
 class Me {
@@ -113,16 +176,20 @@ class Conversation {
     : id = j['id'] as String,
       subject = Subject.parse(j['subject'] as String),
       itemId = j['item_id'] as String?,
-      title = j['title'] as String?;
+      title = j['title'] as String?,
+      updatedAt = j['updated_at'] as String?;
 
-  Conversation._(this.id, this.subject, this.itemId, this.title);
+  Conversation._(this.id, this.subject, this.itemId, this.title, this.updatedAt);
 
   final String id;
   final Subject subject;
   final String? itemId;
   final String? title;
 
-  Conversation withTitle(String t) => Conversation._(id, subject, itemId, t);
+  /// ISO time of the last message; the cursor for the next page of the list.
+  final String? updatedAt;
+
+  Conversation withTitle(String t) => Conversation._(id, subject, itemId, t, updatedAt);
 }
 
 class ToolState {

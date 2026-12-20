@@ -37,6 +37,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   Budget? _budget;
   Today? _today;
   List<Conversation> _conversations = [];
+  bool _moreChats = false;
+  bool _loadingMore = false;
   Conversation? _active;
   List<ChatMessage> _messages = [];
   bool _sending = false;
@@ -74,6 +76,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       setState(() {
         _budget = b;
         _conversations = list;
+        _moreChats = list.length >= ApiClient.conversationPage;
       });
       if (b.tier == null) _act(Mood.buonNgu);
       // What to do today: nice to have, so a failure here is not shown.
@@ -163,6 +166,61 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
     await _start(s.subject, open: s.prompt == null);
     if (_active != null && s.prompt != null) _sendText(s.prompt!);
+  }
+
+  /// The next page of recent chats, older than the last one shown.
+  Future<void> _loadMoreChats() async {
+    final last = _conversations.isEmpty ? null : _conversations.last.updatedAt;
+    if (last == null || _loadingMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final more = await _api.conversations(before: last);
+      if (!mounted) return;
+      final seen = {for (final c in _conversations) c.id};
+      setState(() {
+        _conversations = [..._conversations, ...more.where((c) => !seen.contains(c.id))];
+        _moreChats = more.length >= ApiClient.conversationPage;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _deleteChat(Conversation c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xoá phiên trò chuyện này?'),
+        content: Text(c.title ?? 'Phiên ${c.subject.labelFor(learner)}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Thôi')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: C.bad),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xoá'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _api.deleteConversation(c.id);
+      if (!mounted) return;
+      setState(() {
+        _conversations = [
+          for (final x in _conversations)
+            if (x.id != c.id) x,
+        ];
+        if (_active?.id == c.id) {
+          _active = null;
+          _messages = [];
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    }
   }
 
   /// A new session; `open`: the tutor speaks first (otherwise the caller sends the first message).
@@ -476,27 +534,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             child: InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: () => _open(c),
+              onLongPress: () => _deleteChat(c),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '${c.subject.icon} ',
-                        style: TextStyle(color: Color(c.subject.color)),
+                padding: const EdgeInsets.only(left: 10, top: 2, bottom: 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '${c.subject.icon} ',
+                              style: TextStyle(color: Color(c.subject.color)),
+                            ),
+                            TextSpan(text: c.title ?? '${c.subject.labelFor(learner)} · phiên mới'),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: _active?.id == c.id ? FontWeight.w700 : FontWeight.w500,
+                          color: _active?.id == c.id ? C.violet : C.ink,
+                        ),
                       ),
-                      TextSpan(text: c.title ?? '${c.subject.labelFor(learner)} · phiên mới'),
-                    ],
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: _active?.id == c.id ? FontWeight.w700 : FontWeight.w500,
-                    color: _active?.id == c.id ? C.violet : C.ink,
-                  ),
+                    ),
+                    IconButton(
+                      tooltip: 'Xoá phiên này',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_outline, size: 20, color: C.sub),
+                      onPressed: () => _deleteChat(c),
+                    ),
+                  ],
                 ),
               ),
+            ),
+          ),
+        if (_moreChats)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _loadingMore ? null : _loadMoreChats,
+              icon: _loadingMore
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.expand_more),
+              label: const Text('Xem thêm'),
             ),
           ),
       ],

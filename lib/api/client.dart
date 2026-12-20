@@ -138,13 +138,24 @@ class ApiClient {
   Future<void> setPassword(String password, {String? current}) =>
       post('/auth/password', {'password': password, 'current_password': current});
 
-  Future<Profile> createProfile(String name, int birthYear, int? grade) async => Profile.fromJson(
-    await post('/profiles', {'display_name': name, 'birth_year': birthYear, 'grade': grade}) as Json,
-  );
-  Future<Profile> updateProfile(String id, String name, int birthYear, int? grade) async => Profile.fromJson(
-    await _send('PATCH', '/profiles/$id', {'display_name': name, 'birth_year': birthYear, 'grade': grade})
-        as Json,
-  );
+  Future<Profile> createProfile(String name, int birthYear, int? grade, String bookSeries) async =>
+      Profile.fromJson(
+        await post('/profiles', {
+          'display_name': name,
+          'birth_year': birthYear,
+          'grade': grade,
+          'book_series': bookSeries,
+        }) as Json,
+      );
+  Future<Profile> updateProfile(String id, String name, int birthYear, int? grade, String bookSeries) async =>
+      Profile.fromJson(
+        await _send('PATCH', '/profiles/$id', {
+          'display_name': name,
+          'birth_year': birthYear,
+          'grade': grade,
+          'book_series': bookSeries,
+        }) as Json,
+      );
 
   /// Deletes the learner (the screen asks to confirm). A soft delete: the server keeps the data.
   Future<void> deleteProfile(String id) => _send('DELETE', '/profiles/$id');
@@ -154,8 +165,17 @@ class ApiClient {
   // ------------------------------------------------------------ chat
 
   Future<Budget> budget() async => Budget.fromJson(await get('/budget') as Json);
-  Future<List<Conversation>> conversations() async =>
-      (await get('/conversations') as List).map((e) => Conversation.fromJson(e as Json)).toList();
+
+  /// Recent chats, newest first, [conversationPage] at a time; pass the last one's
+  /// updatedAt as [before] for the next page.
+  Future<List<Conversation>> conversations({String? before}) async {
+    final q = before == null ? '' : '?before=${Uri.encodeQueryComponent(before)}';
+    return (await get('/conversations$q') as List).map((e) => Conversation.fromJson(e as Json)).toList();
+  }
+
+  static const conversationPage = 20;
+
+  Future<void> deleteConversation(String id) => _send('DELETE', '/conversations/$id');
   Future<(Conversation, List<ChatMessage>)> conversation(String id) async {
     final j = await get('/conversations/$id') as Json;
     return (
@@ -235,16 +255,46 @@ class ApiClient {
   Future<List<HomeworkSummary>> homeworkList() async =>
       (await get('/homework') as List).map((e) => HomeworkSummary.fromJson(e as Json)).toList();
   Future<Homework> homework(String id) async => Homework.fromJson(await get('/homework/$id') as Json);
-  Future<Homework> createHomework({int count = 6, String? skill, Subject subject = Subject.math}) async =>
-      Homework.fromJson(
-        await post('/homework', {'count': count, 'subject': subject.name, 'skill': ?skill}) as Json,
-      );
+
+  /// A worksheet. No [skills]: Học cùng picks by progress; 1–6 skills: only those topics, split
+  /// evenly. [difficulty]: auto | easy | medium | hard | mixed (easy → hard in each topic).
+  Future<Homework> createHomework({
+    int count = 6,
+    String? skill,
+    List<String> skills = const [],
+    String difficulty = 'auto',
+    Subject subject = Subject.math,
+  }) async => Homework.fromJson(
+    await post('/homework', {
+      'count': count,
+      'subject': subject.name,
+      'skill': ?skill,
+      'skills': skills,
+      'difficulty': difficulty,
+    }) as Json,
+  );
+
+  /// The subject's skills (topics), for picking worksheet topics when there is no textbook data.
+  Future<List<({String code, String name, int grade})>> skills({Subject subject = Subject.math}) async {
+    final j = await get('/learning/skills?subject=${subject.name}') as Json;
+    return [
+      for (final s in j['skills'] as List)
+        (code: (s as Json)['code'] as String, name: s['name'] as String, grade: s['grade'] as int),
+    ];
+  }
 
   /// Read the answers on one photographed worksheet page (JPEG or PNG). Nothing is graded.
   Future<SheetReading> scanSheet(String homeworkId, Uint8List image) async =>
       SheetReading.fromJson(await post('/homework/$homeworkId/scan', {'image': base64Encode(image)}) as Json);
 
   Future<Today> today() async => Today.fromJson(await get('/learning/today') as Json);
+
+  Future<Book> book({Subject subject = Subject.math}) async =>
+      Book.fromJson(await get('/learning/chapters?subject=${subject.name}') as Json);
+
+  /// "Trên lớp đang học chương…"; null goes back to the school calendar.
+  Future<Book> setChapter(String? chapter, {Subject subject = Subject.math}) async =>
+      Book.fromJson(await post('/learning/position', {'subject': subject.name, 'chapter': chapter}) as Json);
 
   Future<Progress> progress({Subject subject = Subject.math}) async =>
       Progress.fromJson(await get('/learning/progress?subject=${subject.name}') as Json);
