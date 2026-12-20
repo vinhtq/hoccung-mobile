@@ -37,6 +37,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   Budget? _budget;
   Today? _today;
   List<Conversation> _conversations = [];
+  // A message that could not be sent: «Gửi lại» sends it again.
+  String? _retryText;
+  static const _unsentCodes = {'network', 'timeout', 'server_unreachable'};
   bool _moreChats = false;
   bool _loadingMore = false;
   Conversation? _active;
@@ -130,15 +133,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     }
   }
 
-  void _toBottom() {
+  /// `follow`: a reply is streaming in; keep the newest line in view without stacking animations,
+  /// and leave the learner alone if they scrolled up to read.
+  void _toBottom({bool follow = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
+      if (!_scroll.hasClients) return;
+      final pos = _scroll.position;
+      if (follow) {
+        if (pos.maxScrollExtent - pos.pixels < 400) _scroll.jumpTo(pos.maxScrollExtent);
+        return;
       }
+      _scroll.animateTo(
+        pos.maxScrollExtent,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
     });
   }
 
@@ -254,6 +263,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     setState(() {
       _sending = true;
       _error = null;
+      _retryText = null;
       _messages = [..._messages, ChatMessage(id: 'local-$now', role: 'user', content: value), reply];
     });
     _act(Mood.dangNghi);
@@ -278,6 +288,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _nudgeTimer?.cancel();
     if (_nudge) setState(() => _nudge = false);
     DateTime? talkingSince;
+    Timer? flush;
     var done = false;
     try {
       await for (final ev in events) {
@@ -288,8 +299,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               talkingSince = DateTime.now();
               _act(Mood.dangNoi);
             }
-            setState(() => reply.content += ev['text'] as String);
-            _toBottom();
+            // Words arrive dozens a second: repaint at most every 80 ms, not once per word.
+            reply.content += ev['text'] as String;
+            flush ??= Timer(const Duration(milliseconds: 80), () {
+              flush = null;
+              if (!mounted) return;
+              setState(() {});
+              _toBottom(follow: true);
+            });
           case 'tool':
             final tools = [...reply.tools];
             tools.removeWhere((t) => t.name == ev['name'] && t.status == 'running');
@@ -304,6 +321,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             setState(() => reply.tools = tools);
           case 'done':
             done = true;
+            flush?.cancel();
             setState(() {
               reply
                 ..id = ev['message_id'] as String
@@ -328,6 +346,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             done = true;
             _act(Mood.idle);
             setState(() {
+              _retryText = title;
               _error = errorText(ApiError(503, ev['code'] as String? ?? 'ai_unavailable'));
               _messages = _messages.where((m) => !m.live).toList();
             });
@@ -341,9 +360,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     } catch (e) {
       if (!mounted) return;
       _act(Mood.idle);
+      final unsent = title != null && e is ApiError && _unsentCodes.contains(e.code);
       setState(() {
         _error = errorText(e);
         _messages = _messages.where((m) => !m.live).toList();
+        if (unsent) {
+          // It never reached the server (already tried 3 times): take the bubble back, keep the
+          // words, and offer «Gửi lại».
+          if (_messages.isNotEmpty && _messages.last.isUser && _messages.last.content == title) {
+            _messages = _messages.sublist(0, _messages.length - 1);
+          }
+          _retryText = title;
+        }
       });
       if (e is ApiError && e.code == 'out_of_ai_turns') {
         final b = await _api.budget();
@@ -351,7 +379,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         if (b.tier == null) _act(Mood.buonNgu);
       }
     } finally {
+      flush?.cancel();
       if (mounted) setState(() => _sending = false);
+      _toBottom(follow: true); // the suggested replies appear under the answer
       _restartSleepTimer();
     }
   }
@@ -618,7 +648,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Notice(_error!, tone: _error!.contains('hết lượt') ? Tone.warn : Tone.bad),
+              child: Row(
+                children: [
+                  Expanded(child: Notice(_error!, tone: _error!.contains('hết lượt') ? Tone.warn : Tone.bad)),
+                  if (_retryText != null && !_sending) ...[
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: C.violet),
+                      onPressed: () {
+                        final t = _retryText!;
+                        setState(() => _retryText = null);
+                        _sendText(t);
+                      },
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Gửi lại'),
+                    ),
+                  ],
+                ],
+              ),
             ),
           if (_budget?.tier == 'saver' && _error == null && !compact)
             const Padding(
@@ -784,6 +831,19 @@ class _Bubble extends ConsumerStatefulWidget {
 }
 
 class _BubbleState extends ConsumerState<_Bubble> {
+  // Markdown and maths are costly to lay out: reuse the same widget while the text is the same,
+  // so a new word in the live reply does not redo every earlier message.
+  Widget? _rich;
+  String? _richFor;
+
+  Widget _richText(String content) {
+    if (_richFor != content) {
+      _richFor = content;
+      _rich = RichMath(content);
+    }
+    return _rich!;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -884,7 +944,7 @@ class _BubbleState extends ConsumerState<_Bubble> {
                           ),
                         ),
                       if (m.content.isNotEmpty)
-                        RichMath(m.content)
+                        _richText(m.content)
                       else if (m.live)
                         const Text('Đang trả lời…', style: TextStyle(color: C.sub)),
                       if (checked.isNotEmpty && !m.live)

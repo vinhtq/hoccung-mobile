@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
@@ -46,7 +46,17 @@ const _errorText = {
   'image_too_large': 'Ảnh quá lớn. Chụp lại, hoặc chọn ảnh nhỏ hơn nhé.',
   'homework_not_found': 'Không tìm thấy bài tập này.',
   'homework_item_not_found': 'Câu này không thuộc bài tập đang mở.',
+  'network':
+      'Mạng đang chập chờn: Học cùng đã thử gửi 3 lần mà chưa được. Kiểm tra Wi-Fi rồi bấm «Gửi lại» nhé.',
+  'timeout': 'Máy chủ trả lời lâu quá. Bạn bấm «Gửi lại» nhé.',
+  'server_unreachable':
+      'Chưa kết nối được tới Học cùng (máy chủ đang khởi động lại). Đợi vài giây rồi bấm «Gửi lại».',
 };
+
+/// Errors worth another try: the request never reached the server (a dropped or stale
+/// connection), or the gateway could not reach it (502/504, e.g. while it restarts).
+bool _retryable(Object e) =>
+    e is http.ClientException || (e is ApiError && (e.status == 502 || e.status == 504));
 
 String errorText(Object e) {
   if (e is ApiError) return _errorText[e.code] ?? 'Có lỗi xảy ra. Bạn thử lại nhé.';
@@ -78,25 +88,68 @@ class ApiClient {
       return req;
     }
 
-    http.Response res;
-    try {
-      try {
-        res = await http.Response.fromStream(
-          await _http.send(request()).timeout(const Duration(seconds: 60)),
-        );
-      } on http.ClientException {
-        // Usually a kept-alive connection the network or proxy had already closed while the learner was
-        // thinking: the request never left. Once more on a fresh connection.
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        res = await http.Response.fromStream(
-          await _http.send(request()).timeout(const Duration(seconds: 60)),
-        );
-      }
-    } on TimeoutException {
-      throw ApiError(0, 'timeout');
-    }
+    final res = await _retry('$method $path', () async {
+      final r = await http.Response.fromStream(
+        await _http.send(request()).timeout(const Duration(seconds: 60)),
+      );
+      if (r.statusCode == 502 || r.statusCode == 504) throw ApiError(r.statusCode, 'http_${r.statusCode}');
+      return r;
+    });
     if (res.statusCode >= 400) throw _error(res.statusCode, res.body);
     return res.body.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
+  }
+
+  /// Up to 3 tries, 0.5 s then 1.5 s apart, for errors where the request never reached the
+  /// server. After that the caller shows a «Gửi lại» message and the error is reported (below).
+  Future<T> _retry<T>(String where, Future<T> Function() attempt) async {
+    for (var i = 1; ; i++) {
+      try {
+        final r = await attempt();
+        if (_pending.isNotEmpty && !where.contains('/client-errors')) unawaited(_flushErrors());
+        return r;
+      } on TimeoutException {
+        _queueError(where, 'timeout', i);
+        throw ApiError(0, 'timeout');
+      } catch (e) {
+        if (!_retryable(e)) rethrow;
+        if (i >= 3) {
+          final code = e is ApiError ? e.code : 'network';
+          _queueError(where, code, i, e is http.ClientException ? e.message : null);
+          throw ApiError(0, e is ApiError ? 'server_unreachable' : 'network');
+        }
+        await Future<void>.delayed(Duration(milliseconds: i == 1 ? 500 : 1500));
+      }
+    }
+  }
+
+  // Errors after the retries wait here and are sent with the next call that gets through.
+  final _pending = <Json>[];
+
+  void _queueError(String where, String code, int attempts, [String? detail]) {
+    if (_pending.length >= 20) _pending.removeAt(0);
+    _pending.add({
+      'platform': defaultTargetPlatform == TargetPlatform.android ? 'android' : 'ios',
+      'app_version': AppConfig.build,
+      'where': where.replaceAll(RegExp(r'[0-9a-f]{32}'), ':id'),
+      'code': code,
+      'detail': ?(detail == null ? null : (detail.length > 300 ? detail.substring(0, 300) : detail)),
+      'attempts': attempts,
+      'happened_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
+  Future<void> _flushErrors() async {
+    if (token == null || _pending.isEmpty) return;
+    final batch = List.of(_pending);
+    _pending.clear();
+    try {
+      final req = http.Request('POST', _uri('/client-errors'))
+        ..headers.addAll(_headers())
+        ..body = jsonEncode(batch);
+      await (await _http.send(req).timeout(const Duration(seconds: 20))).stream.drain<void>();
+    } catch (_) {
+      _pending.insertAll(0, batch.take(20 - _pending.length)); // next time
+    }
   }
 
   ApiError _error(int status, String body) {
@@ -197,10 +250,23 @@ class ApiClient {
   Stream<Json> streamOpening(String conversationId) => _events('/conversations/$conversationId/start', null);
 
   Stream<Json> _events(String path, Json? body) async* {
-    final req = http.Request('POST', _uri(path))
-      ..headers.addAll({..._headers(), 'Accept': 'text/event-stream'});
-    if (body != null) req.body = jsonEncode(body);
-    final res = await _http.send(req);
+    http.Request request() {
+      final req = http.Request('POST', _uri(path))
+        ..headers.addAll({..._headers(), 'Accept': 'text/event-stream'});
+      if (body != null) req.body = jsonEncode(body);
+      return req;
+    }
+
+    // Only the connection is retried, never a reply that had started: the message did not reach
+    // the server, so no AI turn was used.
+    final res = await _retry('chat $path', () async {
+      final r = await _http.send(request()).timeout(const Duration(seconds: 60));
+      if (r.statusCode == 502 || r.statusCode == 504) {
+        await r.stream.drain<void>();
+        throw ApiError(r.statusCode, 'http_${r.statusCode}');
+      }
+      return r;
+    });
     if (res.statusCode >= 400) {
       throw _error(res.statusCode, await res.stream.bytesToString());
     }
