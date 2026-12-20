@@ -129,7 +129,13 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
                   ),
                 )
               else if (list != null)
-                Wrap(spacing: 16, runSpacing: 16, children: [for (final hw in list) _HomeworkCard(hw)]),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  children: [
+                    for (final hw in list) _HomeworkCard(hw, learner: ref.watch(sessionProvider).learner),
+                  ],
+                ),
             ],
           ),
         ),
@@ -139,9 +145,10 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
 }
 
 class _HomeworkCard extends StatelessWidget {
-  const _HomeworkCard(this.hw);
+  const _HomeworkCard(this.hw, {this.learner});
 
   final HomeworkSummary hw;
+  final Profile? learner;
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +190,7 @@ class _HomeworkCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${hw.subject.label} · ${hw.total} câu · hạn ${_day(hw.dueAt)}',
+                  '${hw.subject.labelFor(learner)} · ${hw.total} câu · hạn ${_day(hw.dueAt)}',
                   style: const TextStyle(color: C.sub),
                 ),
                 const SizedBox(height: 14),

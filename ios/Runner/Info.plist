@@ -4,6 +4,10 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Học cùng dùng camera để chụp trang bài tập con đã làm trên giấy, để đọc và chấm bài.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Học cùng dùng micro khi con bấm nút micro để nói câu hỏi thay vì gõ.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Học cùng chuyển lời con nói thành chữ để gửi câu hỏi trong phiên luyện học.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Học cùng mở ảnh bạn chọn (ảnh chụp trang bài tập) để đọc và chấm bài.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

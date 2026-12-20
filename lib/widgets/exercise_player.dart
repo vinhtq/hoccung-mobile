@@ -314,7 +314,12 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
           _penPanel(),
         ] else if (!_isChoice && !_isText) ...[
           const SizedBox(height: 12),
-          MathKeyboard(onKey: _onKey, enabled: !_busy),
+          MathKeyboard(
+            onKey: _onKey,
+            enabled: !_busy,
+            pad: MathPad.forItem(skill: item.skill, kind: item.kind),
+            grade: MathPad.gradeOf(item.skill),
+          ),
         ],
         const SizedBox(height: 18),
         Wrap(

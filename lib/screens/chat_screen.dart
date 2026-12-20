@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
 import '../state/session.dart';
 import '../theme.dart';
+import '../util/voice.dart';
 import '../widgets/common.dart';
 import '../widgets/mascot.dart';
 import '../widgets/rich_text.dart';
@@ -26,15 +28,23 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
+  // The build method watches the session, so this is current whenever the screen draws.
+  Profile? get learner => ref.read(sessionProvider).learner;
+
   final _text = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode();
   Budget? _budget;
+  Today? _today;
   List<Conversation> _conversations = [];
   Conversation? _active;
   List<ChatMessage> _messages = [];
   bool _sending = false;
   String? _error;
+
+  // Speaking instead of typing: the words heard so far go after what was already in the box.
+  bool _listening = false;
+  String _beforeVoice = '';
 
   // The character: waves when a session opens, thinks while the answer is on its way, talks
   // while it streams in, dozes off after 2 idle minutes or when out of turns.
@@ -65,6 +75,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _conversations = list;
       });
       if (b.tier == null) _act(Mood.buonNgu);
+      // What to do today: nice to have, so a failure here is not shown.
+      _api.today().then((t) {
+        if (mounted) setState(() => _today = t);
+      }, onError: (_) {});
       final id = widget.openConversationId;
       if (id != null) {
         final (conv, msgs) = await _api.conversation(id);
@@ -117,6 +131,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// A "today" suggestion: open the homework, or start a session that opens with the request.
+  Future<void> _takeSuggestion(TodaySuggestion s) async {
+    if (s.homeworkId != null) {
+      context.go('/bai-tap/${s.homeworkId}');
+      return;
+    }
+    await _start(s.subject);
+    if (_active != null && s.prompt != null) _sendText(s.prompt!);
+  }
+
   Future<void> _start(Subject s) async {
     setState(() => _error = null);
     try {
@@ -137,6 +161,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final value = _text.text.trim();
     final active = _active;
     if (value.isEmpty || active == null || _sending) return;
+    if (_listening) {
+      _listening = false;
+      Voice.instance.stopListening();
+    }
     _text.clear();
     final now = DateTime.now().microsecondsSinceEpoch;
     final reply = ChatMessage(id: 'live-$now', role: 'assistant', content: '', live: true);
@@ -217,8 +245,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// A tapped suggestion is sent as if the learner had typed it.
+  void _sendText(String text) {
+    _text.text = text;
+    _send();
+  }
+
+  Future<void> _toggleMic() async {
+    final voice = Voice.instance;
+    if (_listening) {
+      await voice.stopListening();
+      return;
+    }
+    if (!await voice.canListen()) {
+      setState(
+        () => _error =
+            'Chưa dùng được micro. Nhờ phụ huynh cho phép Học cùng dùng micro và nhận dạng giọng nói '
+            'trong Cài đặt nhé.',
+      );
+      return;
+    }
+    _beforeVoice = _text.text.trim();
+    setState(() {
+      _listening = true;
+      _error = null;
+    });
+    if (_mood.asleep) _act(Mood.chao);
+    _restartSleepTimer();
+    await voice.listen(
+      onWords: (words, _) {
+        final text = [_beforeVoice, words].where((s) => s.isNotEmpty).join(' ');
+        _text.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+      },
+      onDone: () {
+        if (mounted && _listening) setState(() => _listening = false);
+      },
+    );
+  }
+
   @override
   void dispose() {
+    Voice.instance.stopListening();
+    Voice.instance.stopSpeaking();
     _sleepTimer?.cancel();
     _text.dispose();
     _scroll.dispose();
@@ -228,7 +299,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final learner = ref.watch(sessionProvider).learner;
+    ref.watch(sessionProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
     return Row(
       children: [
@@ -239,7 +310,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               _header(),
               Expanded(
                 child: _active == null
-                    ? _PickSubject(name: learner?.displayName ?? '', onPick: _start, compact: !wide)
+                    ? _PickSubject(
+                        learner: learner,
+                        onPick: _start,
+                        compact: !wide,
+                        today: _today,
+                        onSuggestion: _takeSuggestion,
+                      )
                     : _conversation(learner?.displayName ?? ''),
               ),
               if (_active != null) _composer(),
@@ -262,7 +339,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       child: Row(
         children: [
           Text(
-            s == null ? 'Hỏi bài' : 'Hỏi bài · ${s.label}',
+            s == null ? 'Hỏi bài' : 'Hỏi bài · ${s.labelFor(learner)}',
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
           ),
           const Spacer(),
@@ -289,7 +366,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           crossAxisSpacing: 8,
           childAspectRatio: 2.4,
           children: [
-            for (final s in Subject.values)
+            for (final s in learner?.subjects ?? Subject.values)
               Material(
                 color: Color(s.bg),
                 borderRadius: BorderRadius.circular(12),
@@ -301,7 +378,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        '${s.icon}  ${s.label}',
+                        '${s.icon}  ${s.labelFor(learner)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: Color(s.color), fontWeight: FontWeight.w700, fontSize: 14),
@@ -335,7 +412,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         text: '${c.subject.icon} ',
                         style: TextStyle(color: Color(c.subject.color)),
                       ),
-                      TextSpan(text: c.title ?? '${c.subject.label} · phiên mới'),
+                      TextSpan(text: c.title ?? '${c.subject.labelFor(learner)} · phiên mới'),
                     ],
                   ),
                   maxLines: 1,
@@ -356,7 +433,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _conversation(String name) {
     final intro = _active!.itemId != null
         ? 'Mình đã xem câu bạn vừa làm và các câu trả lời của bạn. Bạn chưa hiểu chỗ nào? Ví dụ: "Bước đầu tiên làm thế nào?"'
-        : 'Chào $name! Hôm nay mình học gì môn ${_active!.subject.label}? Bạn có thể gửi một bài tập, hoặc hỏi điều bạn chưa hiểu.';
+        : 'Chào $name! Hôm nay mình học gì môn ${_active!.subject.labelFor(learner)}? Bạn có thể gửi một bài tập, hoặc hỏi điều bạn chưa hiểu.';
     return ListView(
       controller: _scroll,
       padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
@@ -366,6 +443,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             child: Text(intro, style: const TextStyle(color: C.sub, fontSize: 16)),
           ),
         for (final m in _messages) _Bubble(m, key: ObjectKey(m)),
+        if (!_sending && _messages.isNotEmpty && !_messages.last.isUser && !_messages.last.live)
+          _Suggestions(suggestionsOf(_messages.last.content), onTap: _sendText),
       ],
     );
   }
@@ -414,8 +493,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       if (_mood.asleep && !out) _act(Mood.chao);
                       _restartSleepTimer();
                     },
-                    decoration: const InputDecoration(
-                      hintText: 'Hỏi Học cùng…',
+                    decoration: InputDecoration(
+                      hintText: _listening
+                          ? 'Học cùng đang nghe bạn nói…'
+                          : 'Hỏi Học cùng… hoặc bấm micro để nói',
                       counterText: '',
                       fillColor: C.bg,
                     ),
@@ -423,7 +504,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Tooltip(
+                  message: _listening ? 'Dừng nghe' : 'Nói thay vì gõ',
+                  child: IconButton.filled(
+                    onPressed: out || _sending ? null : _toggleMic,
+                    iconSize: 28,
+                    style: IconButton.styleFrom(
+                      backgroundColor: _listening ? C.magenta : C.bg,
+                      foregroundColor: _listening ? Colors.white : C.violet,
+                      minimumSize: const Size(52, 52),
+                    ),
+                    icon: Icon(_listening ? Icons.stop_rounded : Icons.mic_rounded),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
                 child: ListenableBuilder(
@@ -523,6 +621,32 @@ class _Bubble extends ConsumerStatefulWidget {
 }
 
 class _BubbleState extends ConsumerState<_Bubble> {
+  @override
+  void initState() {
+    super.initState();
+    Voice.instance.onSpeakingChanged = _refreshAll;
+  }
+
+  // One listener for every bubble: whichever is speaking shows "stop", the rest "read aloud".
+  static final _live = <_BubbleState>{};
+  static void _refreshAll() {
+    for (final b in _live) {
+      if (b.mounted) b.setState(() {});
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _live.add(this);
+  }
+
+  @override
+  void dispose() {
+    _live.remove(this);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final m = widget.m;
@@ -632,19 +756,35 @@ class _BubbleState extends ConsumerState<_Bubble> {
                     ],
                   ),
                 ),
-                if (!m.live && !m.id.startsWith('live-'))
-                  TextButton(
-                    onPressed: m.reportedWrong
-                        ? null
-                        : () async {
-                            await ref.read(apiProvider).reportMessage(m.id);
-                            setState(() => m.reportedWrong = true);
-                          },
-                    child: Text(
-                      m.reportedWrong ? 'Đã báo sai · cảm ơn bạn' : 'Báo sai',
-                      style: TextStyle(fontSize: 12, color: m.reportedWrong ? C.ok : C.sub),
-                    ),
-                  ),
+                Wrap(
+                  children: [
+                    if (!m.live && m.content.isNotEmpty)
+                      Builder(
+                        builder: (_) {
+                          final on = Voice.instance.speaking == m.content;
+                          return TextButton.icon(
+                            onPressed: () => Voice.instance.toggleSpeak(m.content),
+                            icon: Icon(on ? Icons.stop_rounded : Icons.volume_up_rounded, size: 20),
+                            label: Text(on ? 'Dừng đọc' : 'Đọc to', style: const TextStyle(fontSize: 13)),
+                            style: TextButton.styleFrom(foregroundColor: C.violet),
+                          );
+                        },
+                      ),
+                    if (!m.live && !m.id.startsWith('live-'))
+                      TextButton(
+                        onPressed: m.reportedWrong
+                            ? null
+                            : () async {
+                                await ref.read(apiProvider).reportMessage(m.id);
+                                setState(() => m.reportedWrong = true);
+                              },
+                        child: Text(
+                          m.reportedWrong ? 'Đã báo sai · cảm ơn bạn' : 'Báo sai',
+                          style: TextStyle(fontSize: 12, color: m.reportedWrong ? C.ok : C.sub),
+                        ),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -654,10 +794,103 @@ class _BubbleState extends ConsumerState<_Bubble> {
   }
 }
 
-class _PickSubject extends StatelessWidget {
-  const _PickSubject({required this.name, required this.onPick, required this.compact});
+/// The tutor's suggested next replies, as buttons under its last answer: one tap sends it.
+class _Suggestions extends StatelessWidget {
+  const _Suggestions(this.items, {required this.onTap});
 
-  final String name;
+  final List<String> items;
+  final void Function(String) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 52, bottom: 18),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          for (final s in items)
+            ActionChip(
+              onPressed: () => onTap(s),
+              avatar: const Icon(Icons.chat_bubble_outline_rounded, size: 18, color: C.violet),
+              label: Text(
+                s,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.violet),
+              ),
+              backgroundColor: const Color(0xFFF5F3FF),
+              side: const BorderSide(color: Color(0xFFDDD6FE)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              shape: const StadiumBorder(),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TodayTile extends StatelessWidget {
+  const _TodayTile(this.s, {required this.learner, required this.onTap});
+
+  final TodaySuggestion s;
+  final Profile? learner;
+  final VoidCallback onTap;
+
+  static const _icons = {
+    'homework': Icons.assignment_outlined,
+    'weak': Icons.fitness_center_rounded,
+    'review': Icons.replay_rounded,
+    'current': Icons.arrow_forward_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final color = s.overdue ? C.magenta : Color(s.subject.color);
+    return Material(
+      color: s.overdue ? const Color(0xFFFDF2F8) : Color(s.subject.bg),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+          child: Row(
+            children: [
+              Icon(_icons[s.kind] ?? Icons.lightbulb_outline_rounded, color: color, size: 26),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  s.label,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: color),
+                ),
+              ),
+              Text(
+                s.subject.labelFor(learner),
+                style: const TextStyle(color: C.sub, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 6),
+              Icon(Icons.chevron_right_rounded, color: color),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PickSubject extends StatelessWidget {
+  const _PickSubject({
+    required this.learner,
+    required this.onPick,
+    required this.compact,
+    required this.today,
+    required this.onSuggestion,
+  });
+
+  final Profile? learner;
+  final Today? today;
+  final void Function(TodaySuggestion) onSuggestion;
+  String get name => learner?.displayName ?? '';
   final void Function(Subject) onPick;
   final bool compact;
 
@@ -679,19 +912,36 @@ class _PickSubject extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Chào $name! Hôm nay học gì nào?',
+                        today?.returning ?? false
+                            ? 'Chào $name, vui quá bạn quay lại! 👋'
+                            : 'Chào $name! Hôm nay học gì nào?',
                         style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Chọn một môn để bắt đầu phiên học mới.',
-                        style: TextStyle(color: C.sub, fontSize: 16),
+                      Text(
+                        (today?.suggestions.isNotEmpty ?? false)
+                            ? 'Hôm nay mình gợi ý bạn làm thế này nhé:'
+                            : 'Chọn một môn để bắt đầu phiên học mới.',
+                        style: const TextStyle(color: C.sub, fontSize: 16),
                       ),
                     ],
                   ),
                 ),
               ],
             ),
+            if (today?.suggestions.isNotEmpty ?? false) ...[
+              const SizedBox(height: 20),
+              for (final s in today!.suggestions)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _TodayTile(s, learner: learner, onTap: () => onSuggestion(s)),
+                ),
+              const SizedBox(height: 14),
+              const Text(
+                'Hoặc chọn một môn:',
+                style: TextStyle(color: C.sub, fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ],
             const SizedBox(height: 24),
             GridView.count(
               crossAxisCount: compact ? 2 : 3,
@@ -701,7 +951,7 @@ class _PickSubject extends StatelessWidget {
               crossAxisSpacing: 14,
               childAspectRatio: 2.1,
               children: [
-                for (final s in Subject.values)
+                for (final s in learner?.subjects ?? Subject.values)
                   Material(
                     color: Colors.white,
                     shape: RoundedRectangleBorder(
@@ -739,11 +989,11 @@ class _PickSubject extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    s.label,
+                                    s.labelFor(learner),
                                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
                                   ),
                                   Text(
-                                    s.hint,
+                                    s.hintFor(learner),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 13, color: C.sub),

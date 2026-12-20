@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hoccung/util/expr.dart';
+import 'package:hoccung/util/voice.dart';
+import 'package:hoccung/widgets/geometry.dart';
+import 'package:hoccung/widgets/graph.dart';
 import 'package:hoccung/widgets/math_keyboard.dart';
 import 'package:hoccung/widgets/rich_text.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,9 +30,28 @@ void main() {
   test('splitVisuals takes graphs out of the text and hides half-streamed ones', () {
     final r = splitVisuals('Xem đồ thị:\n```visual\n{"type":"graph","expr":"x^2"}\n```\nHết.');
     expect(r.visuals, hasLength(1));
-    expect(r.visuals.first.exprs, ['x^2']);
+    expect((r.visuals.first as GraphSpec).exprs, ['x^2']);
     expect(r.body, isNot(contains('visual')));
     expect(splitVisuals('A ```visual\n{"type":').body, 'A ');
+  });
+
+  testWidgets('a geometry visual becomes a drawn figure', (tester) async {
+    const reply =
+        'Đếm xem nhé:\n```visual\n{"type":"geometry","points":{"A":[0,0],"B":[4,0],"C":[4,4],"D":[0,4]},'
+        '"polygons":[["A","B","C","D"]],"segments":[["A","C"],["X","A"]]}\n```';
+    final r = splitVisuals(reply);
+    final g = r.visuals.single as GeometrySpec;
+    expect(g.points.keys, ['A', 'B', 'C', 'D']);
+    expect(g.segments, [('A', 'C'), ('X', 'A')]); // an unknown point is skipped when drawing
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(width: 520, child: Geometry(spec: g)),
+        ),
+      ),
+    );
+    expect(find.bySemanticsLabel('Hình vẽ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   group('applyKey', () {
@@ -59,5 +81,25 @@ void main() {
       applyKey(c, const MKey('xóa', action: 'back'));
       expect(c.text, '1');
     });
+  });
+
+  group('suggested replies', () {
+    const reply = 'Đúng rồi! Bạn thử bài này nhé?\n\n```suggest\n["Cho mình gợi ý", "Một bài khác"]\n```';
+    test('become buttons and leave the text', () {
+      expect(suggestionsOf(reply), ['Cho mình gợi ý', 'Một bài khác']);
+      expect(splitVisuals(reply).body.trim(), 'Đúng rồi! Bạn thử bài này nhé?');
+    });
+    test('a half-streamed block is hidden and gives no buttons', () {
+      const half = 'Đúng rồi!\n\n```sugg';
+      expect(splitVisuals(half).body.trim(), 'Đúng rồi!');
+      expect(suggestionsOf('Đúng rồi!\n\n```suggest\n["Cho mì'), isEmpty);
+    });
+  });
+
+  test('read aloud: maths in words, no drawing specs or Markdown', () {
+    final s = speakableText(
+      '**Đúng rồi!** \$54 + 7 = 61\$ và \$\\frac{1}{2}\$.\n\n```visual\n{"type":"graph"}\n```\n```suggest\n["a"]\n```',
+    );
+    expect(s, 'Đúng rồi! 54 cộng 7 = 61 và 1 phần 2 .');
   });
 }

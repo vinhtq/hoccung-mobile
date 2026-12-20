@@ -12,7 +12,12 @@ class Profile {
       age = j['age'] as int,
       grade = j['grade'] as int?,
       avatar = j['avatar'] as String? ?? 'owl',
-      kidsMode = j['kids_mode'] as bool? ?? false;
+      kidsMode = j['kids_mode'] as bool? ?? false,
+      // The subjects for this learner's grade (the backend decides); all of them from an older server.
+      subjects = j['subjects'] is List
+          ? [for (final s in j['subjects'] as List) ?Subject.tryParse(s.toString())]
+          : Subject.values,
+      primary = j['school_level'] == 'primary';
 
   final String id;
   final String displayName;
@@ -21,6 +26,10 @@ class Profile {
   final int? grade;
   final String avatar;
   final bool kidsMode;
+  final List<Subject> subjects;
+
+  /// Lớp 1-5: Ngữ văn is called Tiếng Việt there.
+  final bool primary;
 }
 
 class Me {
@@ -68,7 +77,16 @@ enum Subject {
   final int bg;
   final String icon;
 
-  static Subject parse(String s) => Subject.values.firstWhere((v) => v.name == s, orElse: () => Subject.math);
+  static Subject parse(String s) => tryParse(s) ?? Subject.math;
+  static Subject? tryParse(String s) => Subject.values.where((v) => v.name == s).firstOrNull;
+
+  /// The name a learner sees: in primary school (lớp 1-5) Ngữ văn is Tiếng Việt.
+  String labelFor(Profile? p) => this == literature && (p?.primary ?? false) ? 'Tiếng Việt' : label;
+  String hintFor(Profile? p) => this == literature && (p?.primary ?? false)
+      ? 'Đọc, viết, chính tả'
+      : this == math && (p?.primary ?? false)
+      ? 'Số, phép tính, hình học'
+      : hint;
 }
 
 class Budget {
@@ -382,4 +400,33 @@ class SheetReading {
   final List<SheetAnswer> answers;
   final bool sheetVisible;
   final bool hasCode;
+}
+
+/// One thing to do now, for the chat's start screen (GET /learning/today).
+class TodaySuggestion {
+  TodaySuggestion.fromJson(Json j)
+    : kind = j['kind'] as String,
+      subject = Subject.tryParse(j['subject'] as String? ?? '') ?? Subject.math,
+      label = j['label'] as String,
+      prompt = j['prompt'] as String?,
+      homeworkId = j['homework_id'] as String?,
+      overdue = j['overdue'] as bool? ?? false;
+
+  final String kind; // homework | weak | review | current
+  final Subject subject;
+  final String label;
+  final String? prompt; // what the learner "says" to the tutor when they tap it
+  final String? homeworkId;
+  final bool overdue;
+}
+
+class Today {
+  Today.fromJson(Json j)
+    : returning = j['returning'] as bool? ?? false,
+      suggestions = [
+        for (final s in j['suggestions'] as List? ?? const []) TodaySuggestion.fromJson(s as Json),
+      ];
+
+  final bool returning;
+  final List<TodaySuggestion> suggestions;
 }

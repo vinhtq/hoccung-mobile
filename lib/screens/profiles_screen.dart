@@ -260,6 +260,7 @@ class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     backgroundColor: Colors.white,
     title: const Text('Hồ sơ của con', style: TextStyle(fontWeight: FontWeight.w800)),
     content: SizedBox(
@@ -277,14 +278,16 @@ class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
             controller: _name,
             maxLength: 40,
             textCapitalization: TextCapitalization.words,
+            textInputAction: TextInputAction.next,
             decoration: const InputDecoration(labelText: 'Tên gọi'),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _year,
             keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
-            decoration: const InputDecoration(labelText: 'Năm sinh'),
+            decoration: const InputDecoration(labelText: 'Năm sinh', hintText: 'Ví dụ 2019'),
           ),
           const SizedBox(height: 14),
           DropdownButtonFormField<int?>(
@@ -347,6 +350,7 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     backgroundColor: Colors.white,
     title: Text(
       widget.hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu',

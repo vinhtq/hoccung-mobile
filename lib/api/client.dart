@@ -50,7 +50,9 @@ const _errorText = {
 
 String errorText(Object e) {
   if (e is ApiError) return _errorText[e.code] ?? 'Có lỗi xảy ra. Bạn thử lại nhé.';
-  return 'Không kết nối được. Kiểm tra mạng nhé.';
+  // The short code helps tell a dropped connection from a bug when a learner sends a screenshot.
+  final kind = e is http.ClientException ? 'mạng' : e.runtimeType.toString();
+  return 'Không kết nối được. Kiểm tra mạng rồi thử lại nhé. (mã: $kind)';
 }
 
 /// Calls to hoccung-backend. The app logs in with a bearer token (header X-Hoccung-Client: app),
@@ -70,11 +72,26 @@ class ApiClient {
   Uri _uri(String path) => Uri.parse('${AppConfig.apiUrl}/v1$path');
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {
-    final req = http.Request(method, _uri(path))..headers.addAll(_headers());
-    if (body != null) req.body = jsonEncode(body);
-    final http.Response res;
+    http.Request request() {
+      final req = http.Request(method, _uri(path))..headers.addAll(_headers());
+      if (body != null) req.body = jsonEncode(body);
+      return req;
+    }
+
+    http.Response res;
     try {
-      res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 60)));
+      try {
+        res = await http.Response.fromStream(
+          await _http.send(request()).timeout(const Duration(seconds: 60)),
+        );
+      } on http.ClientException {
+        // Usually a kept-alive connection the network or proxy had already closed while the learner was
+        // thinking: the request never left. Once more on a fresh connection.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        res = await http.Response.fromStream(
+          await _http.send(request()).timeout(const Duration(seconds: 60)),
+        );
+      }
     } on TimeoutException {
       throw ApiError(0, 'timeout');
     }
@@ -211,6 +228,8 @@ class ApiClient {
   /// Read the answers on one photographed worksheet page (JPEG or PNG). Nothing is graded.
   Future<SheetReading> scanSheet(String homeworkId, Uint8List image) async =>
       SheetReading.fromJson(await post('/homework/$homeworkId/scan', {'image': base64Encode(image)}) as Json);
+
+  Future<Today> today() async => Today.fromJson(await get('/learning/today') as Json);
 
   Future<Progress> progress({Subject subject = Subject.math}) async =>
       Progress.fromJson(await get('/learning/progress?subject=${subject.name}') as Json);

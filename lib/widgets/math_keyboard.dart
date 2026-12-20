@@ -68,12 +68,49 @@ void applyKey(TextEditingController c, MKey k) {
   }
 }
 
+/// Which keys a question needs. Young learners get only what the question can use (no π or xⁿ for
+/// "54 + 7").
+enum MathPad {
+  /// Primary school, the answer is a number: digits only ("/" from lớp 4, comma from lớp 5).
+  number,
+
+  /// Primary school, other answers (comparisons, expressions): digits and + − × ÷ = < > ( ).
+  primary,
+
+  /// Lớp 6 and up: every key.
+  full;
+
+  /// From the question: its skill code starts with the subject letter and the grade ("m2.").
+  static MathPad forItem({required String skill, required String kind}) {
+    final grade = int.tryParse(RegExp(r'^m(\d+)\.').firstMatch(skill)?.group(1) ?? '');
+    if (grade == null || grade >= 6) return full;
+    return kind == 'number' ? number : primary;
+  }
+
+  static int gradeOf(String skill) =>
+      int.tryParse(RegExp(r'^m(\d+)\.').firstMatch(skill)?.group(1) ?? '') ?? 12;
+}
+
+const _back = MKey('xóa', action: 'back');
+const _left = MKey('←', action: 'left');
+const _right = MKey('→', action: 'right');
+
 /// On-screen maths keys for tablets (the system keyboard stays hidden for maths answers).
 class MathKeyboard extends StatelessWidget {
-  const MathKeyboard({super.key, required this.onKey, this.enabled = true});
+  const MathKeyboard({
+    super.key,
+    required this.onKey,
+    this.enabled = true,
+    this.pad = MathPad.full,
+    this.grade = 12,
+  });
 
   final void Function(MKey) onKey;
   final bool enabled;
+  final MathPad pad;
+
+  /// The question's grade, for the small differences inside a pad (decimal comma, fractions).
+  final int grade;
 
   @override
   Widget build(BuildContext context) {
@@ -93,25 +130,74 @@ class MathKeyboard extends StatelessWidget {
         for (final (i, r) in rows.indexed) ...[if (i > 0) const SizedBox(height: 8), row(r, bg)],
       ],
     );
+    final Widget keys = switch (pad) {
+      MathPad.number => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 3,
+            child: block([
+              const [MKey('7'), MKey('8'), MKey('9')],
+              const [MKey('4'), MKey('5'), MKey('6')],
+              const [MKey('1'), MKey('2'), MKey('3')],
+              [const MKey('0', wide: true), if (grade >= 5) const MKey(',') else const MKey('')],
+            ], Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: block([
+              const [_back],
+              const [_left],
+              const [_right],
+              [if (grade >= 4) const MKey('/') else const MKey('')],
+            ], C.keySoft),
+          ),
+        ],
+      ),
+      MathPad.primary => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: block(_numbers, Colors.white)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: block(const [
+              [MKey('('), MKey(')')],
+              [MKey('<'), MKey('>')],
+              [_back, MKey('/')],
+              [_left, _right],
+            ], C.keySoft),
+          ),
+        ],
+      ),
+      MathPad.full => Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: block(_numbers, Colors.white)),
+              const SizedBox(width: 12),
+              Expanded(child: block(_symbols, C.keySoft)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          row(_extra, C.keySoft),
+        ],
+      ),
+    };
     return Semantics(
       label: 'Bàn phím toán',
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(color: C.keyPad, borderRadius: BorderRadius.circular(20)),
-        child: Column(
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: block(_numbers, Colors.white)),
-                const SizedBox(width: 12),
-                Expanded(child: block(_symbols, C.keySoft)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            row(_extra, C.keySoft),
-          ],
-        ),
+        // The small pads stay a comfortable size on a wide tablet.
+        child: pad == MathPad.full
+            ? keys
+            : Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: pad == MathPad.number ? 520 : 760),
+                  child: keys,
+                ),
+              ),
       ),
     );
   }
@@ -125,25 +211,32 @@ class _Key extends StatelessWidget {
   final void Function(MKey)? onKey;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: bg,
-    borderRadius: BorderRadius.circular(12),
-    elevation: 0,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(12),
-      canRequestFocus: false, // keep focus (and the caret) in the answer field
-      onTap: onKey == null ? null : () => onKey!(k),
-      child: SizedBox(
-        height: 52,
-        child: Center(
-          child: k.action == 'back'
-              ? const Icon(Icons.backspace_outlined, color: C.bad, semanticLabel: 'Xóa')
-              : Text(
-                  k.label,
-                  style: TextStyle(fontSize: k.wide ? 14 : 20, fontWeight: FontWeight.w600, color: C.ink),
-                ),
-        ),
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => k.label.isEmpty && k.action == null
+      // An empty slot keeps the grid even.
+      ? const SizedBox(height: 52)
+      : Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          elevation: 0,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            canRequestFocus: false, // keep focus (and the caret) in the answer field
+            onTap: onKey == null ? null : () => onKey!(k),
+            child: SizedBox(
+              height: 52,
+              child: Center(
+                child: k.action == 'back'
+                    ? const Icon(Icons.backspace_outlined, color: C.bad, semanticLabel: 'Xóa')
+                    : Text(
+                        k.label,
+                        style: TextStyle(
+                          fontSize: k.label.length > 2 ? 14 : 20,
+                          fontWeight: FontWeight.w600,
+                          color: C.ink,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        );
 }
