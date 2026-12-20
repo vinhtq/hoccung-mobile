@@ -1,0 +1,384 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../api/client.dart';
+import '../api/models.dart';
+import '../state/session.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+
+/// "Ai đang học?": the family's learner profiles on this tablet. Reports and homework for
+/// parents stay on the web for now.
+class ProfilesScreen extends ConsumerStatefulWidget {
+  const ProfilesScreen({super.key});
+
+  @override
+  ConsumerState<ProfilesScreen> createState() => _ProfilesScreenState();
+}
+
+class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
+  String? _error;
+  String? _busyId;
+
+  Future<void> _enter(Profile p) async {
+    setState(() {
+      _busyId = p.id;
+      _error = null;
+    });
+    try {
+      await ref.read(sessionProvider.notifier).chooseLearner(p.id);
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  Future<void> _add() async {
+    final created = await showDialog<bool>(context: context, builder: (_) => const _NewProfileDialog());
+    if (created == true) await ref.read(sessionProvider.notifier).refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = ref.watch(sessionProvider).me;
+    if (me == null) return const Scaffold();
+    final trialDays = me.trialEndsAt == null ? null : me.trialEndsAt!.difference(DateTime.now()).inDays + 1;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        titleSpacing: 24,
+        title: Row(
+          children: [
+            Image.asset('assets/mascot/avatar.png', width: 36, height: 36),
+            const SizedBox(width: 10),
+            const Text('Học cùng', style: TextStyle(fontWeight: FontWeight.w800)),
+          ],
+        ),
+        actions: [
+          Text(me.email, style: const TextStyle(color: C.sub)),
+          const SizedBox(width: 12),
+          PopupMenuButton<String>(
+            tooltip: 'Tài khoản',
+            icon: const Icon(Icons.more_horiz),
+            onSelected: (v) async {
+              if (v == 'password') {
+                await showDialog<void>(
+                  context: context,
+                  builder: (_) => _PasswordDialog(hasPassword: me.hasPassword),
+                );
+              } else if (v == 'logout') {
+                await ref.read(sessionProvider.notifier).logout();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'password', child: Text(me.hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu')),
+              const PopupMenuItem(value: 'logout', child: Text('Đăng xuất')),
+            ],
+          ),
+          const SizedBox(width: 16),
+        ],
+        shape: const Border(bottom: BorderSide(color: C.line)),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 40),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (me.familyStatus == 'trial' && trialDays != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    child: Notice(
+                      'Dùng thử miễn phí: còn $trialDays ngày. Không tự động trừ tiền khi hết hạn.',
+                      tone: Tone.warn,
+                    ),
+                  ),
+                const Text('Ai đang học?', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 4),
+                const Text(
+                  'Chọn hồ sơ để vào học trên máy này.',
+                  style: TextStyle(color: C.sub, fontSize: 16),
+                ),
+                const SizedBox(height: 24),
+                if (_error != null) ...[Notice(_error!), const SizedBox(height: 16)],
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  children: [
+                    for (final p in me.profiles)
+                      _ProfileCard(p, busy: _busyId == p.id, onEnter: () => _enter(p)),
+                    if (me.profiles.length < 6) _AddCard(onTap: _add),
+                  ],
+                ),
+                const SizedBox(height: 28),
+                const Text(
+                  'Báo cáo học tập và giao bài cho con: mở hoccung.com trên trình duyệt.',
+                  style: TextStyle(color: C.sub, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const _avatarColors = [
+  (Color(0xFFFB923C), Color(0xFFF472B6)),
+  (Color(0xFF818CF8), Color(0xFF7C3AED)),
+  (Color(0xFF34D399), Color(0xFF0E7490)),
+  (Color(0xFFFACC15), Color(0xFFF97316)),
+];
+
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard(this.p, {required this.busy, required this.onEnter});
+
+  final Profile p;
+  final bool busy;
+  final VoidCallback onEnter;
+
+  @override
+  Widget build(BuildContext context) {
+    final (a, b) = _avatarColors[p.displayName.codeUnitAt(0) % _avatarColors.length];
+    return SizedBox(
+      width: 270,
+      child: AppCard(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [a, b]),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(
+                p.displayName.characters.first.toUpperCase(),
+                style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(p.displayName, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+            Text(
+              '${p.age} tuổi${p.grade != null ? ' · lớp ${p.grade}' : ''}',
+              style: const TextStyle(color: C.sub),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: BrandButton(label: busy ? 'Đang vào…' : 'Vào học', onPressed: busy ? null : onEnter),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddCard extends StatelessWidget {
+  const _AddCard({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 270,
+    height: 214,
+    child: Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: C.violet.withValues(alpha: 0.35), width: 2),
+            color: C.violet50,
+          ),
+          child: const Text(
+            '＋ Thêm hồ sơ của con',
+            style: TextStyle(color: C.violet, fontWeight: FontWeight.w700, fontSize: 16),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _NewProfileDialog extends ConsumerStatefulWidget {
+  const _NewProfileDialog();
+
+  @override
+  ConsumerState<_NewProfileDialog> createState() => _NewProfileDialogState();
+}
+
+class _NewProfileDialogState extends ConsumerState<_NewProfileDialog> {
+  final _name = TextEditingController();
+  final _year = TextEditingController();
+  int? _grade;
+  String? _error;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _year.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final year = int.tryParse(_year.text.trim());
+    final now = DateTime.now().year;
+    if (_name.text.trim().isEmpty) {
+      setState(() => _error = 'Nhập tên gọi của con.');
+      return;
+    }
+    if (year == null || year < now - 30 || year > now - 4) {
+      setState(() => _error = 'Năm sinh chưa đúng.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiProvider).createProfile(_name.text.trim(), year, _grade);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      setState(() {
+        _busy = false;
+        _error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Colors.white,
+    title: const Text('Hồ sơ của con', style: TextStyle(fontWeight: FontWeight.w800)),
+    content: SizedBox(
+      width: 400,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Con không cần email hay mật khẩu. Phụ huynh quản lý hồ sơ này.',
+            style: TextStyle(color: C.sub),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _name,
+            maxLength: 40,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Tên gọi'),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _year,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+            decoration: const InputDecoration(labelText: 'Năm sinh'),
+          ),
+          const SizedBox(height: 14),
+          DropdownButtonFormField<int?>(
+            initialValue: _grade,
+            decoration: const InputDecoration(labelText: 'Lớp (không bắt buộc)'),
+            items: [
+              const DropdownMenuItem(value: null, child: Text('Chưa chọn')),
+              for (var g = 1; g <= 12; g++) DropdownMenuItem(value: g, child: Text('Lớp $g')),
+            ],
+            onChanged: (g) => setState(() => _grade = g),
+          ),
+          if (_error != null) ...[const SizedBox(height: 14), Notice(_error!)],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Hủy')),
+      BrandButton(label: _busy ? 'Đang tạo…' : 'Tạo hồ sơ', onPressed: _busy ? null : _save),
+    ],
+  );
+}
+
+class _PasswordDialog extends ConsumerStatefulWidget {
+  const _PasswordDialog({required this.hasPassword});
+  final bool hasPassword;
+
+  @override
+  ConsumerState<_PasswordDialog> createState() => _PasswordDialogState();
+}
+
+class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
+  final _current = TextEditingController();
+  final _next = TextEditingController();
+  String? _error;
+  bool _done = false;
+
+  @override
+  void dispose() {
+    _current.dispose();
+    _next.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_next.text.length < 8) {
+      setState(() => _error = 'Mật khẩu cần ít nhất 8 ký tự.');
+      return;
+    }
+    try {
+      await ref.read(apiProvider).setPassword(_next.text, current: widget.hasPassword ? _current.text : null);
+      await ref.read(sessionProvider.notifier).refresh();
+      setState(() {
+        _done = true;
+        _error = null;
+      });
+    } catch (e) {
+      setState(() => _error = errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: Colors.white,
+    title: Text(
+      widget.hasPassword ? 'Đổi mật khẩu' : 'Đặt mật khẩu',
+      style: const TextStyle(fontWeight: FontWeight.w800),
+    ),
+    content: SizedBox(
+      width: 400,
+      child: _done
+          ? const Notice('Đã lưu mật khẩu mới.', tone: Tone.ok)
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.hasPassword) ...[
+                  TextField(
+                    controller: _current,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Mật khẩu hiện tại'),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+                TextField(
+                  controller: _next,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'Mật khẩu mới', helperText: 'Ít nhất 8 ký tự'),
+                ),
+                if (_error != null) ...[const SizedBox(height: 14), Notice(_error!)],
+              ],
+            ),
+    ),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(context), child: Text(_done ? 'Đóng' : 'Hủy')),
+      if (!_done) BrandButton(label: 'Lưu', onPressed: _save),
+    ],
+  );
+}

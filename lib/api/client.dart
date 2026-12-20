@@ -1,0 +1,217 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import '../config.dart';
+import 'models.dart';
+
+class ApiError implements Exception {
+  ApiError(this.status, this.code);
+  final int status;
+  final String code;
+
+  @override
+  String toString() => 'ApiError($status, $code)';
+}
+
+/// Vietnamese text for the backend's error codes (same table as the web app).
+const _errorText = {
+  'not_logged_in': 'Bạn cần đăng nhập lại.',
+  'session_expired': 'Phiên đăng nhập đã hết hạn. Đăng nhập lại nhé.',
+  'link_used_or_invalid': 'Liên kết này không dùng được nữa (đã dùng hoặc không đúng).',
+  'link_expired': 'Liên kết đã quá 15 phút. Gửi liên kết mới nhé.',
+  'too_many_links': 'Bạn đã yêu cầu quá nhiều liên kết. Thử lại sau ít phút.',
+  'wrong_email_or_password': 'Email hoặc mật khẩu chưa đúng.',
+  'too_many_attempts': 'Bạn đã thử sai nhiều lần. Đợi 15 phút, hoặc đăng nhập bằng liên kết qua email.',
+  'email_taken': 'Email này đã có tài khoản. Đăng nhập, hoặc gửi liên kết đăng nhập qua email.',
+  'wrong_current_password': 'Mật khẩu hiện tại chưa đúng.',
+  'out_of_ai_turns': 'Hôm nay đã hết lượt hỏi Học cùng. Bạn vẫn luyện tập được; lượt mới mở lúc 6:00 sáng.',
+  'plan_inactive': 'Gói học đang tạm dừng. Nhờ phụ huynh mở lại nhé.',
+  'ai_unavailable': 'Học cùng đang bận một chút. Bạn thử gửi lại nhé.',
+  'too_many_profiles': 'Một gia đình có tối đa 6 hồ sơ.',
+  'generator_busy': 'Máy đang tạo câu hỏi hơi lâu. Bạn thử lại nhé.',
+  'item_hidden': 'Câu này đã được báo sai và đang chờ kiểm tra. Mình chuyển sang câu khác nhé.',
+  'item_not_found': 'Không tìm thấy câu hỏi này.',
+  'skill_not_found': 'Không tìm thấy kỹ năng này.',
+  'subject_not_ready': 'Môn này chưa có phần luyện tập.',
+  'profile_not_found': 'Không tìm thấy hồ sơ này.',
+  'no_active_profile': 'Chọn người học trước nhé.',
+  'out_of_ink_reads':
+      'Hôm nay đã dùng hết lượt đọc chữ viết tay. Bạn gõ bằng bàn phím nhé; lượt mới mở lúc 6:00 sáng.',
+  'out_of_sheet_scans': 'Hôm nay đã chụp đủ số trang được đọc. Lượt mới mở lúc 6:00 sáng.',
+  'wrong_sheet': 'Trang này không thuộc bài tập đang mở. Kiểm tra lại phiếu và chụp lại nhé.',
+  'image_invalid': 'Ảnh này không mở được. Chụp lại nhé.',
+  'image_too_large': 'Ảnh quá lớn. Chụp lại, hoặc chọn ảnh nhỏ hơn nhé.',
+  'homework_not_found': 'Không tìm thấy bài tập này.',
+  'homework_item_not_found': 'Câu này không thuộc bài tập đang mở.',
+};
+
+String errorText(Object e) {
+  if (e is ApiError) return _errorText[e.code] ?? 'Có lỗi xảy ra. Bạn thử lại nhé.';
+  return 'Không kết nối được. Kiểm tra mạng nhé.';
+}
+
+/// Calls to hoccung-backend. The app logs in with a bearer token (header X-Hoccung-Client: app),
+/// never with cookies.
+class ApiClient {
+  ApiClient({http.Client? httpClient}) : _http = httpClient ?? http.Client();
+
+  final http.Client _http;
+  String? token;
+
+  Map<String, String> _headers({bool json = true}) => {
+    if (json) 'Content-Type': 'application/json',
+    'X-Hoccung-Client': 'app',
+    if (token != null) 'Authorization': 'Bearer $token',
+  };
+
+  Uri _uri(String path) => Uri.parse('${AppConfig.apiUrl}/v1$path');
+
+  Future<dynamic> _send(String method, String path, [Object? body]) async {
+    final req = http.Request(method, _uri(path))..headers.addAll(_headers());
+    if (body != null) req.body = jsonEncode(body);
+    final http.Response res;
+    try {
+      res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 60)));
+    } on TimeoutException {
+      throw ApiError(0, 'timeout');
+    }
+    if (res.statusCode >= 400) throw _error(res.statusCode, res.body);
+    return res.body.isEmpty ? null : jsonDecode(utf8.decode(res.bodyBytes));
+  }
+
+  ApiError _error(int status, String body) {
+    var code = 'http_$status';
+    try {
+      final j = jsonDecode(body);
+      if (j is Map && j['detail'] is String) code = j['detail'] as String;
+    } catch (_) {
+      // not JSON
+    }
+    return ApiError(status, code);
+  }
+
+  Future<dynamic> get(String path) => _send('GET', path);
+  Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body);
+
+  // ------------------------------------------------------------ account
+
+  /// Login answers carry the session `token` (app only) next to the account.
+  Future<(String, Me)> _login(String path, Object body) async {
+    final j = await post(path, body) as Json;
+    return (j['token'] as String, Me.fromJson(j));
+  }
+
+  Future<(String, Me)> login(String email, String password) =>
+      _login('/auth/login', {'email': email, 'password': password});
+
+  Future<(String, Me)> register(String email, String password) =>
+      _login('/auth/register', {'email': email, 'password': password});
+
+  Future<(String, Me)> verifyLink(String linkToken) => _login('/auth/verify', {'token': linkToken});
+
+  /// Sends the sign-in email. Its link opens the app. In development the answer has `dev_link`.
+  Future<Json> requestLink(String email) async =>
+      await post('/auth/magic-link', {'email': email, 'app': true}) as Json;
+
+  Future<void> logout() => post('/auth/logout');
+  Future<Me> me() async => Me.fromJson(await get('/me') as Json);
+  Future<void> setPassword(String password, {String? current}) =>
+      post('/auth/password', {'password': password, 'current_password': current});
+
+  Future<Profile> createProfile(String name, int birthYear, int? grade) async => Profile.fromJson(
+    await post('/profiles', {'display_name': name, 'birth_year': birthYear, 'grade': grade}) as Json,
+  );
+  Future<void> activateProfile(String id) => post('/profiles/$id/activate');
+  Future<void> deactivateProfile() => post('/profiles/deactivate');
+
+  // ------------------------------------------------------------ chat
+
+  Future<Budget> budget() async => Budget.fromJson(await get('/budget') as Json);
+  Future<List<Conversation>> conversations() async =>
+      (await get('/conversations') as List).map((e) => Conversation.fromJson(e as Json)).toList();
+  Future<(Conversation, List<ChatMessage>)> conversation(String id) async {
+    final j = await get('/conversations/$id') as Json;
+    return (
+      Conversation.fromJson(j),
+      (j['messages'] as List).map((e) => ChatMessage.fromJson(e as Json)).toList(),
+    );
+  }
+
+  Future<Conversation> createConversation(Subject s) async =>
+      Conversation.fromJson(await post('/conversations', {'subject': s.name}) as Json);
+  Future<void> reportMessage(String id) => post('/messages/$id/report');
+
+  /// Sends a learner message; the reply arrives as Server-Sent Events (start, delta, tool, done, error).
+  Stream<Json> streamMessage(String conversationId, String text) async* {
+    final req = http.Request('POST', _uri('/conversations/$conversationId/messages'))
+      ..headers.addAll({..._headers(), 'Accept': 'text/event-stream'})
+      ..body = jsonEncode({'text': text});
+    final res = await _http.send(req);
+    if (res.statusCode >= 400) {
+      throw _error(res.statusCode, await res.stream.bytesToString());
+    }
+    var buffer = '';
+    await for (final chunk in res.stream.transform(utf8.decoder)) {
+      buffer += chunk.replaceAll('\r\n', '\n');
+      var sep = buffer.indexOf('\n\n');
+      while (sep >= 0) {
+        final block = buffer.substring(0, sep);
+        buffer = buffer.substring(sep + 2);
+        for (final line in block.split('\n')) {
+          if (line.startsWith('data: ')) yield jsonDecode(line.substring(6)) as Json;
+        }
+        sep = buffer.indexOf('\n\n');
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ practice (graded, no AI turns)
+
+  Future<Item> nextItem({String? skill, Subject subject = Subject.math}) async =>
+      Item.fromJson(await post('/practice/next', {'skill': skill, 'subject': subject.name}) as Json);
+
+  Future<AttemptResult> answer(
+    String itemId,
+    String answer,
+    List<String> steps,
+    int timeMs, {
+    String? homeworkId,
+  }) async => AttemptResult.fromJson(
+    await post('/items/$itemId/attempts', {
+      'answer': answer,
+      'steps': steps,
+      'time_ms': timeMs,
+      'homework_id': ?homeworkId,
+    }) as Json,
+  );
+
+  /// Read the writing pad (a PNG of the strokes). Doesn't grade and doesn't use AI turns.
+  Future<InkReading> readInk(String itemId, Uint8List png, {bool step = false}) async => InkReading.fromJson(
+    await post('/items/$itemId/ink', {'image': base64Encode(png), 'target': step ? 'step' : 'answer'})
+        as Json,
+  );
+
+  Future<Conversation> askTutor(String itemId) async =>
+      Conversation.fromJson(await post('/items/$itemId/ask') as Json);
+  Future<void> reportItem(String itemId) => post('/items/$itemId/report');
+
+  // ------------------------------------------------------------ homework and worksheets
+
+  Future<List<HomeworkSummary>> homeworkList() async =>
+      (await get('/homework') as List).map((e) => HomeworkSummary.fromJson(e as Json)).toList();
+  Future<Homework> homework(String id) async => Homework.fromJson(await get('/homework/$id') as Json);
+  Future<Homework> createHomework({int count = 6, String? skill, Subject subject = Subject.math}) async =>
+      Homework.fromJson(
+        await post('/homework', {'count': count, 'subject': subject.name, 'skill': ?skill}) as Json,
+      );
+
+  /// Read the answers on one photographed worksheet page (JPEG or PNG). Nothing is graded.
+  Future<SheetReading> scanSheet(String homeworkId, Uint8List image) async =>
+      SheetReading.fromJson(await post('/homework/$homeworkId/scan', {'image': base64Encode(image)}) as Json);
+
+  Future<Progress> progress({Subject subject = Subject.math}) async =>
+      Progress.fromJson(await get('/learning/progress?subject=${subject.name}') as Json);
+}

@@ -1,0 +1,313 @@
+# Builds the Flutter app on GitHub's runners, run by hand only: Actions → "App build" → Run
+# workflow (GitHub lists a hand-run workflow only once this file is on the default branch).
+# Never on push.
+#
+# Kinds:
+#   preview     Android APK to install directly (attached to the run). iOS: not offered.
+#   beta        iOS → TestFlight; Android AAB → the chosen Google Play track (internal by default).
+#   production  the same, for a store release.
+#
+# iOS: Xcode alone, signed and uploaded with the App Store Connect API key (no certificate or
+# profile is kept anywhere). Secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8. The key's
+# role must be Admin (Xcode creates the distribution certificate and profile with it), and the app
+# (APP_ID below) must already exist in App Store Connect.
+#
+# Android: Gradle via `flutter build`. Signed with the Play upload key from these secrets:
+#   ANDROID_KEYSTORE_BASE64    the upload keystore (.jks), base64 on one line
+#   ANDROID_KEYSTORE_PASSWORD  its password
+#   ANDROID_KEY_ALIAS          the key's alias (e.g. upload)
+#   ANDROID_KEY_PASSWORD       the key's password (often the same as the store's)
+# Without them a preview APK is signed with a debug key (installs fine; Play refuses it).
+# Uploads to Play use GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (a service account invited in Play Console ›
+# Users and permissions with release rights). Google takes uploads only once the app exists in Play
+# Console and its first AAB was uploaded by hand.
+#
+# Minutes: Android runs on Linux; iOS on macOS, which counts 10× against the free GitHub minutes.
+
+name: App build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        options: [android, ios, both]
+        default: android
+      kind:
+        description: "preview: Android APK to install directly; beta: TestFlight (iOS) / Play track AAB (Android); production: store release"
+        type: choice
+        options: [preview, beta, production]
+        default: preview
+      api_url:
+        description: Backend the app talks to (hoccung-backend, without /v1)
+        type: string
+        default: https://api.hoccung.com
+      play_track:
+        description: "Android beta/production: Google Play track to upload the AAB to (none - don't upload)"
+        type: choice
+        options: [internal, alpha, beta, production, none]
+        default: internal
+      play_draft:
+        description: "Android: upload as a draft release (needed while the app itself is still a draft in Play Console)"
+        type: boolean
+        default: false
+      build_number:
+        description: "Build number (empty - iOS: last on TestFlight plus one; Android: this workflow's run number + 100)"
+        type: string
+        required: false
+
+env:
+  APP_ID: com.hoccung
+  FLUTTER_VERSION: 3.50.3
+
+concurrency:
+  group: app-build-${{ github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    if: ${{ inputs.platform == 'android' || inputs.platform == 'both' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # gradle.properties asks for 8 GB, more than the runner's RAM.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.workers.max=2
+    steps:
+      - name: Check secrets
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PLAY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ "${{ inputs.kind }}" != "preview" ] && [ -z "$KEYSTORE" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is empty. Google Play needs the upload key for ${{ inputs.kind }} builds (see the top of this file)."
+            exit 1
+          fi
+          if [ "${{ inputs.kind }}" != "preview" ] && [ "${{ inputs.play_track }}" != "none" ] && [ -z "$PLAY_JSON" ]; then
+            echo "::error::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is empty. Add it, or pick play_track none."
+            exit 1
+          fi
+          [ -z "$KEYSTORE" ] && echo "::warning::No upload key: the APK is signed with a debug key." || true
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.lock', 'android/**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # The keystore lives in the runner's temp folder and is removed at the end.
+      - name: Upload key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          [ -z "$KEYSTORE" ] && exit 0
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/upload.jks"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=${KEY_PASSWORD:-$STORE_PASSWORD}"
+          } > android/key.properties
+
+      - name: Build number
+        env:
+          GIVEN: ${{ inputs.build_number }}
+        run: echo "BUILD_NUMBER=${GIVEN:-$(( ${{ github.run_number }} + 100 ))}" >> "$GITHUB_ENV"
+
+      - run: flutter pub get
+
+      - name: Build
+        run: |
+          case "${{ inputs.kind }}" in
+            preview) what=apk; out=build/app/outputs/flutter-apk/app-release.apk; ext=apk ;;
+            *)       what=appbundle; out=build/app/outputs/bundle/release/app-release.aab; ext=aab ;;
+          esac
+          flutter build $what --release \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=API_URL="${{ inputs.api_url }}" \
+            --obfuscate --split-debug-info=build/symbols
+          file="hoccung-${{ inputs.kind }}-$BUILD_NUMBER.$ext"
+          mv "$out" "$file"
+          echo "FILE=$file" >> "$GITHUB_ENV"
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: hoccung-android-${{ inputs.kind }}-${{ env.BUILD_NUMBER }}
+          path: |
+            ${{ env.FILE }}
+            build/symbols
+          retention-days: 14
+
+      - name: Upload to Google Play
+        if: ${{ inputs.kind != 'preview' && inputs.play_track != 'none' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ env.APP_ID }}
+          releaseFiles: ${{ env.FILE }}
+          track: ${{ inputs.play_track }}
+          status: ${{ inputs.play_draft && 'draft' || 'completed' }}
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks" android/key.properties
+
+  ios:
+    if: ${{ inputs.platform == 'ios' || inputs.platform == 'both' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Check inputs and secrets
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ "${{ inputs.kind }}" = "preview" ]; then
+            echo "::error::preview is Android only. Use beta (TestFlight) for iOS."
+            exit 1
+          fi
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!v}" ]; then
+              echo "::error::$v is empty. Add it under Settings → Secrets and variables → Actions → Repository secrets."
+              exit 1
+            fi
+          done
+
+      # In the runner's temp folder, not the workspace: actions/checkout empties the workspace.
+      - name: App Store Connect key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY_PATH"
+          echo "KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      # The highest build number on TestFlight, plus one (1 when the app has none yet).
+      - name: Build number
+        env:
+          GIVEN: ${{ inputs.build_number }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          FASTLANE_SKIP_UPDATE_CHECK: "1"
+          FASTLANE_HIDE_TIMESTAMP: "1"
+          FASTLANE_OPT_OUT_USAGE: "1"
+        run: |
+          if [ -n "$GIVEN" ]; then
+            echo "BUILD_NUMBER=$GIVEN" >> "$GITHUB_ENV"; exit 0
+          fi
+          command -v fastlane >/dev/null || sudo gem install fastlane -N
+          dir="$RUNNER_TEMP/buildnumber"; mkdir -p "$dir/fastlane"
+          cat > "$dir/fastlane/Fastfile" <<'RUBY'
+          lane :next_build do
+            key = app_store_connect_api_key(key_id: ENV["ASC_KEY_ID"], issuer_id: ENV["ASC_ISSUER_ID"], key_filepath: ENV["KEY_PATH"])
+            last = latest_testflight_build_number(api_key: key, app_identifier: ENV["APP_ID"], initial_build_number: 0)
+            File.write(File.join(ENV["RUNNER_TEMP"], "build_number"), (last.to_i + 1).to_s)
+          end
+          RUBY
+          (cd "$dir" && fastlane next_build)
+          n=$(cat "$RUNNER_TEMP/build_number")
+          echo "Next build number: $n"
+          echo "BUILD_NUMBER=$n" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      # App Store Connect only accepts builds made with a current Xcode.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # Archived unsigned: automatic signing at archive time wants a development profile, which
+      # needs a registered device. The export below signs for the App Store with the API key.
+      - name: Archive
+        run: |
+          flutter build ipa --release --no-codesign \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define=API_URL="${{ inputs.api_url }}" \
+            --obfuscate --split-debug-info=build/symbols
+          ls -d build/ios/archive/Runner.xcarchive
+
+      - name: Export options
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${{ secrets.APPLE_TEAM_ID }}</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Sign
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath build/ios/archive/Runner.xcarchive \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "${{ secrets.ASC_KEY_ID }}" \
+            -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}"
+          ipa=$(ls "$RUNNER_TEMP"/export/*.ipa | head -1)
+          mv "$ipa" "$RUNNER_TEMP/export/hoccung-$BUILD_NUMBER.ipa"
+
+      # Kept before uploading, so the .ipa is there even if the upload fails.
+      - name: Keep the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: hoccung-ios-${{ inputs.kind }}-${{ env.BUILD_NUMBER }}
+          path: |
+            ${{ runner.temp }}/export/hoccung-${{ env.BUILD_NUMBER }}.ipa
+            build/symbols
+          retention-days: 14
+
+      # altool reads the key from ~/.appstoreconnect/private_keys. The build shows in TestFlight
+      # once Apple has processed it.
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          cp "$KEY_PATH" ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcrun altool --upload-app --type ios \
+            --file "$RUNNER_TEMP/export/hoccung-$BUILD_NUMBER.ipa" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$KEY_PATH" ~/.appstoreconnect/private_keys/AuthKey_*.p8
