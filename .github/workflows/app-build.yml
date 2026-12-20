@@ -42,7 +42,7 @@ on:
       api_url:
         description: Backend the app talks to (hoccung-backend, without /v1)
         type: string
-        default: https://api.hoccung.com
+        default: https://hoccung-api.weduconnect.com
       play_track:
         description: "Android beta/production: Google Play track to upload the AAB to (none - don't upload)"
         type: choice

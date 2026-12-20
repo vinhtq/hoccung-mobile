@@ -54,7 +54,7 @@ flutter build ipa --release --dart-define=API_URL=https://api.hoccung.com   # ne
 
 - `preview`: an Android APK to install directly (attached to the run).
 - `beta` / `production`: iOS → TestFlight; Android AAB → a Google Play track (internal by default).
-- `api_url` sets the backend (default `https://api.hoccung.com`).
+- `api_url` sets the backend (default `https://hoccung-api.weduconnect.com`, the test address until hoccung.com is bought).
 
 Repository secrets:
 
