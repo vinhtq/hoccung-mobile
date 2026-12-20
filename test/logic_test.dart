@@ -35,6 +35,12 @@ void main() {
     expect(splitVisuals('A ```visual\n{"type":').body, 'A ');
   });
 
+  test('maths written as \\( \\) or \\[ \\] is read as dollars', () {
+    expect(texDollars(r'Tính \(47+28=\ ?\) nhé'), r'Tính $47+28=\ ?$ nhé');
+    expect(texDollars(r'\[x^2\]'), r'$$x^2$$');
+    expect(texDollars(r'giá $5 và \(a\)'), r'giá $5 và $a$');
+  });
+
   testWidgets('a geometry visual becomes a drawn figure', (tester) async {
     const reply =
         'Đếm xem nhé:\n```visual\n{"type":"geometry","points":{"A":[0,0],"B":[4,0],"C":[4,4],"D":[0,4]},'

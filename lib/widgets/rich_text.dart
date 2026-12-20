@@ -28,11 +28,16 @@ List<String> suggestionsOf(String text) {
   }
 }
 
+/// The model sometimes writes maths as \( … \) or \[ … \]; the renderer reads $ … $ and $$ … $$.
+String texDollars(String text) => text
+    .replaceAllMapped(RegExp(r'\\\[([\s\S]+?)\\\]'), (m) => '\$\$${m[1]}\$\$')
+    .replaceAllMapped(RegExp(r'\\\(([\s\S]+?)\\\)'), (m) => '\$${m[1]}\$');
+
 /// Splits a reply into text and the `visual` blocks the tutor appends (system prompt, "Visuals").
-/// A visual is a [GraphSpec] or a [GeometrySpec].
+/// A visual is a [GraphSpec], a [GeometrySpec] or a [ClockSpec].
 ({String body, List<Object> visuals}) splitVisuals(String text) {
   final visuals = <Object>[];
-  var body = text.replaceAllMapped(_visual, (m) {
+  var body = texDollars(text).replaceAllMapped(_visual, (m) {
     try {
       final spec = jsonDecode(m[1]!);
       if (spec is Map<String, dynamic>) {
