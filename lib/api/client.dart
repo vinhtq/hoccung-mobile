@@ -200,15 +200,24 @@ class ApiClient {
           'book_series': bookSeries,
         }) as Json,
       );
-  Future<Profile> updateProfile(String id, String name, int birthYear, int? grade, String bookSeries) async =>
-      Profile.fromJson(
-        await _send('PATCH', '/profiles/$id', {
-          'display_name': name,
-          'birth_year': birthYear,
-          'grade': grade,
-          'book_series': bookSeries,
-        }) as Json,
-      );
+
+  /// [funEffects] is sent only when the parent changed it: left alone it follows the grade.
+  Future<Profile> updateProfile(
+    String id,
+    String name,
+    int birthYear,
+    int? grade,
+    String bookSeries, {
+    bool? funEffects,
+  }) async => Profile.fromJson(
+    await _send('PATCH', '/profiles/$id', {
+      'display_name': name,
+      'birth_year': birthYear,
+      'grade': grade,
+      'book_series': bookSeries,
+      'fun_effects': ?funEffects,
+    }) as Json,
+  );
 
   /// Deletes the learner (the screen asks to confirm). A soft delete: the server keeps the data.
   Future<void> deleteProfile(String id) => _send('DELETE', '/profiles/$id');
@@ -218,6 +227,7 @@ class ApiClient {
   // ------------------------------------------------------------ chat
 
   Future<Budget> budget() async => Budget.fromJson(await get('/budget') as Json);
+  Future<Album> rewards() async => Album.fromJson(await get('/rewards') as Json);
 
   /// Recent chats, newest first, [conversationPage] at a time; pass the last one's
   /// updatedAt as [before] for the next page.

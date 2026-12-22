@@ -254,6 +254,7 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
   late final _year = TextEditingController(text: widget.existing?.birthYear.toString() ?? '');
   late int? _grade = widget.existing?.grade;
   late String _series = widget.existing?.bookSeries ?? 'kntt';
+  late bool _fun = widget.existing?.funEffects ?? true;
   String? _error;
   bool _busy = false;
 
@@ -281,7 +282,16 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
     try {
       final api = ref.read(apiProvider);
       if (_editing) {
-        await api.updateProfile(widget.existing!.id, _name.text.trim(), year, _grade, _series);
+        final old = widget.existing!;
+        await api.updateProfile(
+          old.id,
+          _name.text.trim(),
+          year,
+          _grade,
+          _series,
+          // Sent only when changed: left alone it follows the grade (on for lớp 1–5).
+          funEffects: _fun != old.funEffects ? _fun : null,
+        );
       } else {
         await api.createProfile(_name.text.trim(), year, _grade, _series);
       }
@@ -387,6 +397,18 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
             ],
             onChanged: (v) => setState(() => _series = v ?? 'kntt'),
           ),
+          if (_editing) ...[
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _fun,
+              onChanged: (v) => setState(() => _fun = v),
+              title: const Text('Hiệu ứng vui khi trả lời đúng'),
+              subtitle: const Text(
+                'Sao ⭐, pháo giấy, tiếng «ting» và sticker sưu tập. Mặc định bật cho lớp 1–5.',
+              ),
+            ),
+          ],
           if (_error != null) ...[const SizedBox(height: 14), Notice(_error!)],
         ],
       ),

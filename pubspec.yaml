@@ -8,6 +8,7 @@ environment:
 
 dependencies:
   app_links: ^7.2.2
+  audioplayers: ^6.8.1
   cunning_document_scanner: ^3.1.0
   flutter:
     sdk: flutter
@@ -34,6 +35,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/mascot/
+    - assets/sounds/
   fonts:
     - family: BeVietnamPro
       fonts:

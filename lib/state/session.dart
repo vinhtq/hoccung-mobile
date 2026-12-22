@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import 'rewards.dart';
 
 final apiProvider = Provider<ApiClient>((ref) => ApiClient());
 
@@ -28,6 +29,9 @@ class SessionController extends Notifier<SessionState> {
   @override
   SessionState build() {
     Future.microtask(_restore);
+    Future.microtask(Rewards.loadSound);
+    // The star counter starts from the learner's profile; rewards update it after that.
+    listenSelf((_, next) => Rewards.stars.value = next.learner?.stars ?? 0);
     return const SessionState();
   }
 

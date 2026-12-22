@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/session.dart';
 import '../theme.dart';
+import '../widgets/reward_layer.dart';
 
 const _tabs = [
   ('/hoc', 'Hỏi bài', Icons.chat_bubble_outline, Icons.chat_bubble),
@@ -64,6 +65,10 @@ class LearnerShell extends ConsumerWidget {
                             onTap: () => context.go(t.$1),
                           ),
                         const Spacer(),
+                        if (learner != null && learner.funEffects) ...[
+                          const StarBadge(),
+                          const SizedBox(height: 12),
+                        ],
                         if (learner != null) ...[
                           CircleAvatar(
                             radius: 20,
@@ -96,7 +101,7 @@ class LearnerShell extends ConsumerWidget {
                       ],
                     ),
             ),
-            Expanded(child: child),
+            Expanded(child: RewardLayer(child: child)),
           ],
         ),
       ),

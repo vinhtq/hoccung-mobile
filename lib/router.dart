@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'screens/album_screen.dart';
 import 'screens/chat_screen.dart';
 import 'screens/homework_screen.dart';
 import 'screens/learner_shell.dart';
@@ -69,6 +70,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/tien-do',
             pageBuilder: (_, _) => const NoTransitionPage(child: ProgressScreen()),
+          ),
+          GoRoute(
+            path: '/album',
+            pageBuilder: (_, _) => const NoTransitionPage(child: AlbumScreen()),
           ),
         ],
       ),

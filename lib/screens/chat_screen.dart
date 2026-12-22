@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../state/rewards.dart';
 import '../state/session.dart';
 import '../theme.dart';
 import '../util/voice.dart';
@@ -68,7 +69,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    preloadMascot(const [Mood.idle, Mood.chao, Mood.dangNghi, Mood.dangNoi]);
+    preloadMascot(const [Mood.idle, Mood.chao, Mood.dangNghi, Mood.dangNoi, Mood.vuiMung]);
     _load();
   }
 
@@ -290,6 +291,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     DateTime? talkingSince;
     Timer? flush;
     var done = false;
+    var rewarded = false;
     try {
       await for (final ev in events) {
         if (!mounted) return;
@@ -319,6 +321,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
               ),
             );
             setState(() => reply.tools = tools);
+          case 'reward':
+            final reward = Reward.fromJson(ev);
+            rewarded = reward.fun;
+            Rewards.show(reward);
           case 'done':
             done = true;
             flush?.cancel();
@@ -335,7 +341,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             _startNudgeTimer();
             // Short answers arrive at once: let him talk for a moment before going quiet.
             final talked = talkingSince == null ? 0 : DateTime.now().difference(talkingSince).inMilliseconds;
-            if (talked < 1500 && talkingSince != null) {
+            if (rewarded) {
+              _act(Mood.vuiMung); // a right answer: he cheers
+            } else if (talked < 1500 && talkingSince != null) {
               Timer(Duration(milliseconds: 1500 - talked), () {
                 if (mounted && _mood == Mood.dangNoi) _act(Mood.idle);
               });

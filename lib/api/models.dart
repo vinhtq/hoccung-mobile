@@ -20,7 +20,9 @@ class Profile {
           ? [for (final s in j['subjects'] as List) ?Subject.tryParse(s.toString())]
           : Subject.values,
       primary = j['school_level'] == 'primary',
-      bookSeries = j['book_series'] as String? ?? 'kntt';
+      bookSeries = j['book_series'] as String? ?? 'kntt',
+      funEffects = j['fun_effects'] as bool? ?? j['school_level'] == 'primary',
+      stars = j['stars'] as int? ?? 0;
 
   final String id;
   final String displayName;
@@ -36,6 +38,53 @@ class Profile {
 
   /// The textbook series of the learner's school: kntt, ctst or cd.
   final String bookSeries;
+
+  /// Stars, confetti and stickers for right answers: on for lớp 1–5 unless a parent turned them off.
+  final bool funEffects;
+  final int stars;
+}
+
+class Sticker {
+  Sticker.fromJson(Json j)
+    : id = j['id'] as String,
+      emoji = j['emoji'] as String,
+      name = j['name'] as String,
+      count = j['count'] as int? ?? 1;
+  final String id;
+  final String emoji;
+  final String name;
+  final int count;
+}
+
+/// A star for a right answer; every few stars a sticker for the album.
+class Reward {
+  Reward.fromJson(Json j)
+    : added = j['added'] as int? ?? 1,
+      stars = j['stars'] as int? ?? 0,
+      nextStickerIn = j['next_sticker_in'] as int? ?? 0,
+      sticker = j['sticker'] == null ? null : Sticker.fromJson(j['sticker'] as Json),
+      fun = j['fun'] as bool? ?? false;
+  final int added;
+  final int stars;
+  final int nextStickerIn;
+  final Sticker? sticker;
+
+  /// Show the effects for this learner.
+  final bool fun;
+}
+
+class Album {
+  Album.fromJson(Json j)
+    : fun = j['fun'] as bool? ?? false,
+      stars = j['stars'] as int? ?? 0,
+      nextStickerIn = j['next_sticker_in'] as int? ?? 0,
+      starsPerSticker = j['stars_per_sticker'] as int? ?? 10,
+      stickers = [for (final s in j['stickers'] as List) Sticker.fromJson(s as Json)];
+  final bool fun;
+  final int stars;
+  final int nextStickerIn;
+  final int starsPerSticker;
+  final List<Sticker> stickers;
 }
 
 /// Textbook series a parent can pick (the backend's books.SERIES).
@@ -328,7 +377,8 @@ class AttemptResult {
       tries = j['tries'] as int? ?? 0,
       done = j['done'] as bool? ?? false,
       mastery = j['mastery'] == null ? null : Mastery.fromJson(j['mastery'] as Json),
-      solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json);
+      solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json),
+      reward = j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json);
 
   final bool invalid;
   final String feedback;
@@ -338,6 +388,7 @@ class AttemptResult {
   final bool done;
   final Mastery? mastery;
   final Solution? solution;
+  final Reward? reward;
 }
 
 class SkillProgress {

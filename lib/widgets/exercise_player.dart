@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import '../state/rewards.dart';
 import '../state/session.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -223,6 +224,7 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
         _solution = r.solution ?? _solution;
         _result = true;
       });
+      Rewards.show(r.reward);
       widget.onAnswered?.call(r);
     } catch (e) {
       if (mounted) setState(() => _notice = (Tone.bad, errorText(e)));
