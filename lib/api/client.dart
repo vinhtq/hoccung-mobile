@@ -45,6 +45,7 @@ const _errorText = {
   'image_invalid': 'Ảnh này không mở được. Chụp lại nhé.',
   'image_too_large': 'Ảnh quá lớn. Chụp lại, hoặc chọn ảnh nhỏ hơn nhé.',
   'homework_not_found': 'Không tìm thấy bài tập này.',
+  'parent_homework': 'Bài này do bố mẹ giao nên chỉ bố mẹ xoá được.',
   'homework_item_not_found': 'Câu này không thuộc bài tập đang mở.',
   'network':
       'Mạng đang chập chờn: Học cùng đã thử gửi 3 lần mà chưa được. Kiểm tra Wi-Fi rồi bấm «Gửi lại» nhé.',
@@ -330,7 +331,25 @@ class ApiClient {
 
   Future<List<HomeworkSummary>> homeworkList() async =>
       (await get('/homework') as List).map((e) => HomeworkSummary.fromJson(e as Json)).toList();
+
+  /// The list with a tab (all | open | overdue | done | archived), a search, counts per tab and pages.
+  Future<({List<HomeworkSummary> items, Map<String, int> counts, int? next})> browseHomework({
+    required String view,
+    String q = '',
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    final query = Uri(queryParameters: {'view': view, 'q': q, 'offset': '$offset', 'limit': '$limit'}).query;
+    final j = await get('/homework/browse?$query') as Json;
+    return (
+      items: (j['items'] as List).map((e) => HomeworkSummary.fromJson(e as Json)).toList(),
+      counts: (j['counts'] as Json).map((k, v) => MapEntry(k, v as int)),
+      next: j['next_offset'] as int?,
+    );
+  }
+
   Future<Homework> homework(String id) async => Homework.fromJson(await get('/homework/$id') as Json);
+  Future<void> deleteHomework(String id) => _send('DELETE', '/homework/$id');
 
   /// A worksheet. No [skills]: Học cùng picks by progress; 1–6 skills: only those topics, split
   /// evenly. [difficulty]: auto | easy | medium | hard | mixed (easy → hard in each topic).

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,6 +20,29 @@ String _day(DateTime? d) =>
     d == null ? '' : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
 
 const _statusText = {'done': 'Đã xong', 'overdue': 'Quá hạn', 'open': 'Đang làm'};
+const _views = [
+  ('all', 'Tất cả'),
+  ('open', 'Cần làm'),
+  ('overdue', 'Quá hạn'),
+  ('done', 'Đã xong'),
+  ('archived', 'Lưu trữ'),
+];
+
+/// The time group a set falls in: by when it was finished under "Đã xong" / "Lưu trữ", by when it
+/// was made elsewhere. "Cần làm" and "Quá hạn" come by due date, without groups.
+String? homeworkGroup(HomeworkSummary h, String view, [DateTime? today]) {
+  if (view == 'open' || view == 'overdue') return null;
+  final at = ((view == 'done' || view == 'archived') ? h.finishedAt : null) ?? h.createdAt;
+  if (at == null) return null;
+  final now = today ?? DateTime.now();
+  final d = DateTime(now.year, now.month, now.day);
+  final monday = d.subtract(Duration(days: d.weekday - 1));
+  final local = at.toLocal();
+  if (!local.isBefore(monday)) return 'Tuần này';
+  if (!local.isBefore(monday.subtract(const Duration(days: 7)))) return 'Tuần trước';
+  if (local.month == now.month && local.year == now.year) return 'Đầu tháng này';
+  return 'Tháng ${local.month}/${local.year}';
+}
 
 /// Bài tập: homework sets from a parent or made by the learner. Each can be done on the tablet,
 /// or printed, done on paper and photographed for Học cùng to read and grade.
@@ -30,6 +55,13 @@ class HomeworkListScreen extends ConsumerStatefulWidget {
 
 class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
   List<HomeworkSummary>? _list;
+  Map<String, int>? _counts;
+  int? _next; // where the next page starts; null: no more
+  String _view = 'all';
+  String _q = '';
+  Timer? _typing;
+  int _run = 0; // a newer tab or search wins over a late answer
+  bool _loadingMore = false;
   String? _error;
   bool _creating = false;
 
@@ -39,13 +71,57 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  /// The first page of the tab and search.
   Future<void> _load() async {
+    final run = ++_run;
+    setState(() => _list = null);
     try {
-      final list = await ref.read(apiProvider).homeworkList();
-      if (mounted) setState(() => _list = list);
+      final p = await ref.read(apiProvider).browseHomework(view: _view, q: _q);
+      if (!mounted || run != _run) return;
+      setState(() {
+        _list = p.items;
+        _counts = p.counts;
+        _next = p.next;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted && run == _run) setState(() => _error = errorText(e));
+    }
+  }
+
+  Future<void> _more() async {
+    final from = _next;
+    if (from == null) return;
+    final run = _run;
+    setState(() => _loadingMore = true);
+    try {
+      final p = await ref.read(apiProvider).browseHomework(view: _view, q: _q, offset: from);
+      if (!mounted || run != _run) return;
+      final have = {for (final h in _list ?? const <HomeworkSummary>[]) h.id};
+      setState(() {
+        _list = [...?_list, ...p.items.where((h) => !have.contains(h.id))];
+        _next = p.next;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
+  }
+
+  void _search(String text) {
+    _typing?.cancel();
+    _typing = Timer(const Duration(milliseconds: 350), () {
+      if (text.trim() == _q) return;
+      _q = text.trim();
+      _load();
+    });
   }
 
   Future<void> _create() async {
@@ -71,6 +147,40 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
       if (mounted) setState(() => _error = errorText(e));
     } finally {
       if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  /// Soft delete of a set made by mistake; answers already given stay in the progress.
+  Future<void> _delete(HomeworkSummary hw) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xoá phiếu bài tập này?'),
+        content: Text(hw.title),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Thôi')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: C.bad),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xoá'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await ref.read(apiProvider).deleteHomework(hw.id);
+      if (!mounted) return;
+      setState(() {
+        _list = [...?_list?.where((h) => h.id != hw.id)];
+        final c = _counts;
+        if (c != null) {
+          final tab = hw.archived ? 'archived' : hw.status;
+          _counts = {...c, tab: (c[tab] ?? 1) - 1, if (!hw.archived) 'all': (c['all'] ?? 1) - 1};
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = errorText(e));
     }
   }
 
@@ -107,7 +217,37 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 300,
+                    child: TextField(
+                      onChanged: _search,
+                      textInputAction: TextInputAction.search,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Tìm theo tên phiếu hoặc chủ đề…',
+                      ),
+                    ),
+                  ),
+                  for (final (id, label) in _views)
+                    ChoiceChip(
+                      label: Text(_counts == null ? label : '$label · ${_counts![id] ?? 0}'),
+                      selected: _view == id,
+                      onSelected: (_) {
+                        if (_view == id) return;
+                        setState(() => _view = id);
+                        _load();
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 20),
               if (_error != null) ...[Notice(_error!), const SizedBox(height: 16)],
               if (list == null && _error == null)
                 const Padding(
@@ -115,20 +255,50 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
                   child: Center(child: CircularProgressIndicator(color: C.violet)),
                 )
               else if (list != null && list.isEmpty)
-                const AppCard(
+                AppCard(
                   child: Text(
-                    'Chưa có bài tập nào. Bấm «Tạo phiếu bài tập», hoặc chờ bố mẹ giao bài trên hoccung.com.',
-                    style: TextStyle(color: C.sub, fontSize: 16),
+                    _q.isNotEmpty
+                        ? 'Không tìm thấy phiếu nào với «$_q».'
+                        : _view == 'archived'
+                        ? 'Phiếu đã xong quá 30 ngày sẽ tự chuyển vào đây.'
+                        : _view == 'all'
+                        ? 'Chưa có bài tập nào. Bấm «Tạo phiếu bài tập», hoặc chờ bố mẹ giao bài trên hoccung.com.'
+                        : 'Không có phiếu nào ở đây.',
+                    style: const TextStyle(color: C.sub, fontSize: 16),
                   ),
                 )
-              else if (list != null)
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 16,
-                  children: [
-                    for (final hw in list) _HomeworkCard(hw, learner: ref.watch(sessionProvider).learner),
-                  ],
-                ),
+              else if (list != null) ...[
+                for (final group in _grouped(list)) ...[
+                  if (group.$1 != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 10),
+                      child: Text(
+                        group.$1!.toUpperCase(),
+                        style: const TextStyle(color: C.sub, fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      for (final hw in group.$2)
+                        _HomeworkCard(
+                          hw,
+                          learner: ref.watch(sessionProvider).learner,
+                          onDelete: hw.createdBy == 'parent' ? null : () => _delete(hw),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (_next != null)
+                  Center(
+                    child: SoftButton(
+                      label: _loadingMore ? 'Đang tải…' : 'Xem thêm',
+                      onPressed: _loadingMore ? null : _more,
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
@@ -137,11 +307,28 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
   }
 }
 
+extension on _HomeworkListScreenState {
+  /// Consecutive sets of the same time group, in the server's order.
+  List<(String?, List<HomeworkSummary>)> _grouped(List<HomeworkSummary> list) {
+    final out = <(String?, List<HomeworkSummary>)>[];
+    for (final h in list) {
+      final g = homeworkGroup(h, _view);
+      if (out.isNotEmpty && out.last.$1 == g) {
+        out.last.$2.add(h);
+      } else {
+        out.add((g, [h]));
+      }
+    }
+    return out;
+  }
+}
+
 class _HomeworkCard extends StatelessWidget {
-  const _HomeworkCard(this.hw, {this.learner});
+  const _HomeworkCard(this.hw, {this.learner, this.onDelete});
 
   final HomeworkSummary hw;
   final Profile? learner;
+  final VoidCallback? onDelete; // null: a parent's set, only a parent removes it
 
   @override
   Widget build(BuildContext context) {
@@ -166,12 +353,25 @@ class _HomeworkCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
+                Row(
                   children: [
-                    Chip2(_statusText[hw.status] ?? hw.status, fg: fg, bg: bg),
-                    if (hw.createdBy == 'parent')
-                      const Chip2('Bố mẹ giao', fg: C.magenta, bg: Color(0xFFFDF2F8)),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          Chip2(_statusText[hw.status] ?? hw.status, fg: fg, bg: bg),
+                          if (hw.createdBy == 'parent')
+                            const Chip2('Bố mẹ giao', fg: C.magenta, bg: Color(0xFFFDF2F8)),
+                        ],
+                      ),
+                    ),
+                    if (onDelete != null)
+                      IconButton(
+                        tooltip: 'Xoá phiếu',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_outline, color: C.sub),
+                        onPressed: onDelete,
+                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -227,11 +427,35 @@ class _HomeworkDetailScreenState extends ConsumerState<HomeworkDetailScreen> {
   String? _error;
   String? _busy; // what is running: "print" | "scan"
   String? _scanNote;
+  final _scroll = ScrollController();
+  final _playerKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Opens a question and brings its start into view (the page stayed where the last one ended).
+  void _select(String? id) {
+    if (id == null || id == _selected) return;
+    setState(() => _selected = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at = _playerKey.currentContext;
+      if (!mounted || at == null || !_scroll.hasClients) return;
+      Scrollable.ensureVisible(
+        at,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
   }
 
   Future<void> _load() async {
@@ -254,7 +478,7 @@ class _HomeworkDetailScreenState extends ConsumerState<HomeworkDetailScreen> {
     final i = hw.items.indexWhere((it) => it.id == _selected);
     final rest = [...hw.items.skip(i + 1), ...hw.items.take(i + 1)];
     final next = rest.where((it) => !(it.state?.done ?? false) && it.id != _selected).firstOrNull;
-    setState(() => _selected = next?.id ?? _selected);
+    _select(next?.id);
   }
 
   Future<void> _print() async {
@@ -339,14 +563,11 @@ class _HomeworkDetailScreenState extends ConsumerState<HomeworkDetailScreen> {
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 900;
-        final list = _QuestionList(
-          items: hw.items,
-          selected: _selected,
-          onSelect: (id) => setState(() => _selected = id),
-        );
+        final list = _QuestionList(items: hw.items, selected: _selected, onSelect: _select);
         final player = selected == null
             ? const SizedBox()
             : Column(
+                key: _playerKey,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text('Câu $number', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
@@ -361,6 +582,7 @@ class _HomeworkDetailScreenState extends ConsumerState<HomeworkDetailScreen> {
                 ],
               );
         return SingleChildScrollView(
+          controller: _scroll,
           padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,

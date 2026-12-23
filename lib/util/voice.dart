@@ -14,6 +14,8 @@ class Voice {
   final _tts = FlutterTts();
   bool? _sttReady;
   bool _ttsReady = false;
+  final Map<String, Map<String, String>> _voices = {}; // 'vi' / 'en' → the best voice installed
+  int _run = 0; // bumped on each new read or stop, so a stopped read does not go on
 
   /// The text of the message being read aloud, so its button can show "stop".
   String? speaking;
@@ -61,35 +63,158 @@ class Voice {
       IosTextToSpeechAudioCategoryOptions.defaultToSpeaker,
       IosTextToSpeechAudioCategoryOptions.mixWithOthers,
     ], IosTextToSpeechAudioMode.spokenAudio);
-    await _tts.setLanguage('vi-VN');
-    await _tts.setSpeechRate(0.45); // a little slower than normal, for children
-    await _tts.awaitSpeakCompletion(false);
-    void done() {
-      speaking = null;
-      onSpeakingChanged?.call();
-    }
+    await _tts.setSpeechRate(0.5); // the voice's own pace: slower sounds choppy, like a robot
+    await _tts.awaitSpeakCompletion(true);
+    try {
+      final all = (await _tts.getVoices as List).map(
+        (v) => Map<String, String>.from((v as Map).map((k, val) => MapEntry('$k', '$val'))),
+      );
+      for (final lang in ['vi', 'en']) {
+        final pick = bestVoice(all.toList(), lang);
+        if (pick != null) _voices[lang] = pick;
+      }
+    } catch (_) {} // no voice list: the system default for the language is used
+  }
 
-    _tts.setCompletionHandler(done);
-    _tts.setCancelHandler(done);
-    _tts.setErrorHandler((_) => done());
+  Future<void> _useLanguage(String lang) async {
+    await _tts.setLanguage(lang == 'en' ? 'en-US' : 'vi-VN');
+    final v = _voices[lang];
+    if (v != null) await _tts.setVoice({'name': v['name']!, 'locale': v['locale']!});
   }
 
   /// Reads a message aloud; reading the same message again stops it.
   Future<void> toggleSpeak(String message) async {
     await _initTts();
     if (speaking == message) return stopSpeaking();
+    final run = ++_run;
     await _tts.stop();
     speaking = message;
     onSpeakingChanged?.call();
-    await _tts.speak(speakableText(message));
+    // English words in a Vietnamese answer ("The grass is green") are read by an English voice.
+    for (final (lang, part) in speechParts(speakableText(message))) {
+      if (run != _run) return;
+      await _useLanguage(lang);
+      if (run != _run) return;
+      await _tts.speak(part);
+    }
+    if (run == _run) {
+      speaking = null;
+      onSpeakingChanged?.call();
+    }
   }
 
   Future<void> stopSpeaking() async {
     if (!_ttsReady) return;
+    _run++;
     await _tts.stop();
     speaking = null;
     onSpeakingChanged?.call();
   }
+}
+
+/// The most natural installed voice for 'vi' or 'en': iOS premium, then enhanced, then any
+/// (for English, a US one first).
+Map<String, String>? bestVoice(List<Map<String, String>> voices, String lang) {
+  int rank(Map<String, String> v) {
+    final q = (v['quality'] ?? '').toLowerCase();
+    var r = q.contains('premium') ? 0 : (q.contains('enhanced') ? 2 : 4);
+    if (lang == 'en' && !(v['locale'] ?? '').toLowerCase().replaceAll('_', '-').startsWith('en-us')) r++;
+    return r;
+  }
+
+  final mine = voices.where((v) => (v['locale'] ?? '').toLowerCase().startsWith(lang)).toList();
+  if (mine.isEmpty) return null;
+  mine.sort((a, b) => rank(a).compareTo(rank(b)));
+  return mine.first;
+}
+
+final _viMarks = RegExp(
+  r'[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]',
+  caseSensitive: false,
+);
+final _viSyllable = RegExp(
+  r'^(ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnpqrstvx])?[aeiouy]{1,3}(ch|ng|nh|[cmnpt])?$',
+);
+// Small English words that are not also plain Vietnamese words ("to", "do", "in", "con" are).
+const _enSmall = {
+  'the',
+  'a',
+  'is',
+  'are',
+  'am',
+  'was',
+  'it',
+  'he',
+  'she',
+  'we',
+  'you',
+  'i',
+  'my',
+  'his',
+  'her',
+  'this',
+  'that',
+  'and',
+  'of',
+  'on',
+  'at',
+  'be',
+  'go',
+  'yes',
+  'not',
+};
+
+/// Splits text into ('vi' | 'en', text) parts so each is read by a voice of its language.
+/// Words with Vietnamese marks are Vietnamese. In a stretch of unmarked words, English starts at
+/// the first word that cannot be a Vietnamese syllable ("grass", "green") or is a small English
+/// word ("the"), and runs to the last such word, plus unmarked words after it up to a
+/// punctuation mark ("The cat is on the mat" is all English; "xem green." keeps "xem").
+List<(String, String)> speechParts(String text) {
+  final tokens = RegExp(r"[A-Za-zÀ-ỹđĐ']+|[^A-Za-zÀ-ỹđĐ']+").allMatches(text).map((m) => m[0]!).toList();
+  bool isWord(String t) => RegExp(r"[A-Za-zÀ-ỹđĐ]").hasMatch(t);
+  String kind(String w) {
+    final l = w.toLowerCase();
+    if (_viMarks.hasMatch(l)) return 'vi';
+    if (_enSmall.contains(l) || !_viSyllable.hasMatch(l.replaceAll("'", ''))) return 'en';
+    return '?'; // could be either ("xem", "cat"): goes with the English around it
+  }
+
+  final kinds = [for (final t in tokens) isWord(t) ? kind(t) : ''];
+  final english = List<bool>.filled(tokens.length, false);
+  var i = 0;
+  while (i < tokens.length) {
+    if (kinds[i] != 'en') {
+      i++;
+      continue;
+    }
+    var end = i; // the last English word of this stretch
+    for (var j = i + 1; j < tokens.length && kinds[j] != 'vi'; j++) {
+      if (kinds[j] == 'en') end = j;
+    }
+    for (var j = end + 1; j < tokens.length && kinds[j] != 'vi'; j++) {
+      if (kinds[j] == '' && RegExp(r'[.,;:!?\n]').hasMatch(tokens[j])) break;
+      if (kinds[j] == '?') end = j;
+    }
+    for (var k = i; k <= end; k++) {
+      english[k] = true;
+    }
+    i = end + 1;
+  }
+
+  final parts = <(String, String)>[];
+  for (var k = 0; k < tokens.length; k++) {
+    // what sits between two words goes with the one before it
+    final lang = kinds[k] == '' ? (parts.isEmpty ? 'vi' : parts.last.$1) : (english[k] ? 'en' : 'vi');
+    if (parts.isNotEmpty && parts.last.$1 == lang) {
+      parts[parts.length - 1] = (lang, parts.last.$2 + tokens[k]);
+    } else {
+      parts.add((lang, tokens[k]));
+    }
+  }
+  return [
+    for (final p in parts)
+      if (RegExp(r"[A-Za-zÀ-ỹđĐ0-9]").hasMatch(p.$2)) (p.$1, p.$2.trim()),
+  ];
 }
 
 /// A tutor message as it should sound: no drawing specs, Markdown marks or LaTeX commands.

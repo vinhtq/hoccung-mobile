@@ -75,6 +75,7 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
 
   // Writing with a pen: the pad replaces the keys, and what the AI read is shown for checking.
   bool _pen = false;
+  bool _abc = false; // the system's letter keyboard instead of the maths keys
   final _ink = InkController();
   bool _reading = false;
   (String, String)? _read; // (where it went, TeX or text of what was read)
@@ -324,13 +325,14 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
         if (!_isChoice && _pen) ...[
           const SizedBox(height: 12),
           _penPanel(),
-        ] else if (!_isChoice && !_isText) ...[
+        ] else if (!_isChoice && !_isText && !_abc) ...[
           const SizedBox(height: 12),
           MathKeyboard(
             onKey: _onKey,
             enabled: !_busy,
             pad: MathPad.forItem(skill: item.skill, kind: item.kind),
             grade: MathPad.gradeOf(item.skill),
+            extra: [for (final k in item.keys) MKey(k.label, insert: k.insert)],
           ),
         ],
         const SizedBox(height: 18),
@@ -371,14 +373,33 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        SegmentedButton<bool>(
+        SegmentedButton<String>(
           showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: false, icon: Icon(Icons.keyboard_alt_outlined), label: Text('Bàn phím')),
-            ButtonSegment(value: true, icon: Icon(Icons.draw_outlined), label: Text('Viết tay')),
+          segments: [
+            const ButtonSegment(
+              value: 'keys',
+              icon: Icon(Icons.keyboard_alt_outlined),
+              label: Text('Bàn phím'),
+            ),
+            // Letters for answers the maths keys cannot type ("vô số", "Hà Nội"): the system keyboard.
+            if (!_isText)
+              const ButtonSegment(value: 'abc', icon: Icon(Icons.abc), label: Text('Bàn phím chữ')),
+            const ButtonSegment(value: 'pen', icon: Icon(Icons.draw_outlined), label: Text('Viết tay')),
           ],
-          selected: {_pen},
-          onSelectionChanged: (v) => setState(() => _pen = v.first),
+          selected: {_pen ? 'pen' : (_abc ? 'abc' : 'keys')},
+          onSelectionChanged: (v) {
+            setState(() {
+              _pen = v.first == 'pen';
+              _abc = v.first == 'abc';
+            });
+            if (_abc) {
+              // The field changes keyboard type: focus it again so the letter keyboard opens.
+              _answerFocus.unfocus();
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _answerFocus.requestFocus();
+              });
+            }
+          },
         ),
         if (!_pen && tablet)
           const Text('Có bút? Viết thẳng vào ô cũng được.', style: TextStyle(color: C.sub, fontSize: 13)),
@@ -519,7 +540,7 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
     // Maths answers use the on-screen keys (no system keyboard); a hardware keyboard still types.
     // With the pen pad open the system keyboard stays hidden too. A pen can also write straight
     // into a box (iPad Scribble, Android stylus handwriting).
-    final keyboard = _isText && !_pen ? TextInputType.text : TextInputType.none;
+    final keyboard = (_isText || _abc) && !_pen ? TextInputType.text : TextInputType.none;
     return [
       const Text('Bài làm của bạn', style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 10),

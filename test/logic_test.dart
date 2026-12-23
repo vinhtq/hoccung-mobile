@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hoccung/api/models.dart';
+import 'package:hoccung/screens/homework_screen.dart';
 import 'package:hoccung/util/expr.dart';
 import 'package:hoccung/util/voice.dart';
 import 'package:hoccung/widgets/geometry.dart';
@@ -150,5 +152,62 @@ void main() {
       '**Đúng rồi!** \$54 + 7 = 61\$ và \$\\frac{1}{2}\$.\n\n```visual\n{"type":"graph"}\n```\n```suggest\n["a"]\n```',
     );
     expect(s, 'Đúng rồi! 54 cộng 7 = 61 và 1 phần 2 .');
+  });
+
+  test('read aloud: English words go to an English voice', () {
+    expect(speechParts('Nào mình cùng bắt đầu xem green là màu gì? The grass is ...'), [
+      ('vi', 'Nào mình cùng bắt đầu xem'),
+      ('en', 'green'),
+      ('vi', 'là màu gì?'),
+      ('en', 'The grass is ...'),
+    ]);
+    expect(speechParts('Đúng rồi! The cat is on the mat. Số to hơn là 8.'), [
+      ('vi', 'Đúng rồi!'),
+      ('en', 'The cat is on the mat.'),
+      ('vi', 'Số to hơn là 8.'),
+    ]);
+    expect(speechParts('Con mèo tên Duy'), [('vi', 'Con mèo tên Duy')]);
+  });
+
+  test('read aloud: the best voice installed', () {
+    final voices = [
+      {'name': 'Linh', 'locale': 'vi-VN', 'quality': 'default'},
+      {'name': 'Linh+', 'locale': 'vi-VN', 'quality': 'enhanced'},
+      {'name': 'Daniel', 'locale': 'en-GB', 'quality': 'enhanced'},
+      {'name': 'Samantha', 'locale': 'en-US', 'quality': 'enhanced'},
+    ];
+    expect(bestVoice(voices, 'vi')!['name'], 'Linh+');
+    expect(bestVoice(voices, 'en')!['name'], 'Samantha');
+    expect(bestVoice(voices, 'fr'), isNull);
+  });
+
+  test('keypad: a clock answer gets the number pad, extra keys only when the pad lacks them', () {
+    expect(MathPad.forItem(skill: 'm2.clock', kind: 'time'), MathPad.number);
+    final have = MathPad.number.types(2);
+    expect(have.contains('5') && !have.contains(':') && !have.contains(','), isTrue);
+    expect(MathPad.full.types(9).containsAll({'^2', '√(', '≠'}), isTrue);
+  });
+
+  test('homework list: time groups by when a set was made or finished', () {
+    HomeworkSummary hw(String created, {String? finished}) => HomeworkSummary.fromJson({
+      'id': 'h',
+      'title': 't',
+      'subject': 'math',
+      'due_at': created,
+      'created_at': created,
+      'finished_at': finished,
+      'total': 3,
+      'done': 0,
+      'solved': 0,
+      'status': 'open',
+    });
+    final today = DateTime(2026, 12, 23); // a Wednesday
+    expect(homeworkGroup(hw('2026-12-21T09:00:00'), 'all', today), 'Tuần này');
+    expect(homeworkGroup(hw('2026-12-15T09:00:00'), 'all', today), 'Tuần trước');
+    expect(homeworkGroup(hw('2026-12-02T09:00:00'), 'all', today), 'Đầu tháng này');
+    expect(homeworkGroup(hw('2026-10-02T09:00:00'), 'all', today), 'Tháng 10/2026');
+    final finished = hw('2026-10-02T09:00:00', finished: '2026-12-22T09:00:00');
+    expect(homeworkGroup(finished, 'done', today), 'Tuần này');
+    expect(homeworkGroup(finished, 'open', today), isNull);
   });
 }

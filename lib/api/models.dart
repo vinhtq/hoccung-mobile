@@ -323,6 +323,10 @@ class Item {
       steps = j['steps'] as bool? ?? false,
       reason = j['reason'] as String?,
       figure = figureFromJson(j['figure']),
+      keys = [
+        for (final k in (j['keys'] as List? ?? const []).cast<Json>())
+          (label: k['label'] as String, insert: k['insert'] as String?),
+      ],
       state = j['state'] == null ? null : ItemState.fromJson(j['state'] as Json),
       solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json);
 
@@ -344,6 +348,10 @@ class Item {
 
   /// The picture the question is about: a [GeometrySpec] or [ClockSpec] (see widgets/geometry.dart).
   final Object? figure;
+
+  /// Keys the answer needs beyond the digits ("giờ", "phút" for a clock, "cm²", ":"), from the
+  /// server; the maths keyboard adds the ones its pad lacks.
+  final List<({String label, String? insert})> keys;
   final ItemState? state;
   final Solution? solution;
 }
@@ -468,7 +476,10 @@ class HomeworkSummary {
       total = j['total'] as int,
       done = j['done'] as int,
       solved = j['solved'] as int,
-      status = j['status'] as String;
+      status = j['status'] as String,
+      createdAt = _date(j['created_at']),
+      finishedAt = _date(j['finished_at']),
+      archived = j['archived'] as bool? ?? false;
 
   final String id;
   final String title;
@@ -483,6 +494,13 @@ class HomeworkSummary {
 
   /// open | done | overdue
   final String status;
+  final DateTime? createdAt;
+
+  /// When the last question was answered, for a finished set (from the list only).
+  final DateTime? finishedAt;
+
+  /// Finished more than 30 days ago: shown under "Lưu trữ".
+  final bool archived;
 }
 
 class Homework extends HomeworkSummary {

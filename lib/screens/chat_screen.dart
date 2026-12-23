@@ -51,6 +51,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   // Speaking instead of typing: the words heard so far go after what was already in the box.
   bool _listening = false;
   String _beforeVoice = '';
+  // Which listening run may still write into the box: sending a message ends the run, so words the
+  // recognizer delivers late (after the box was cleared) do not come back into the next message.
+  int _voiceRun = 0;
 
   // The character: waves when a session opens, thinks while the answer is on its way, talks
   // while it streams in, dozes off after 2 idle minutes or when out of turns.
@@ -254,6 +257,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final value = _text.text.trim();
     final active = _active;
     if (value.isEmpty || active == null || _sending) return;
+    _voiceRun++;
+    _beforeVoice = '';
     if (_listening) {
       _listening = false;
       Voice.instance.stopListening();
@@ -430,6 +435,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       return;
     }
     _beforeVoice = _text.text.trim();
+    final run = ++_voiceRun;
     setState(() {
       _listening = true;
       _error = null;
@@ -438,6 +444,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _restartSleepTimer();
     await voice.listen(
       onWords: (words, _) {
+        if (run != _voiceRun || !mounted) return; // already sent
         final text = [_beforeVoice, words].where((s) => s.isNotEmpty).join(' ');
         _text.value = TextEditingValue(
           text: text,

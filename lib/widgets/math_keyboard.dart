@@ -84,8 +84,26 @@ enum MathPad {
   static MathPad forItem({required String skill, required String kind}) {
     final grade = int.tryParse(RegExp(r'^m(\d+)\.').firstMatch(skill)?.group(1) ?? '');
     if (grade == null || grade >= 6) return full;
-    return kind == 'number' ? number : primary;
+    return kind == 'number' || kind == 'time' ? number : primary;
   }
+
+  /// What the pad already types, so an extra key is only added when the pad lacks it.
+  Set<String> types(int grade) => switch (this) {
+    number => {for (var d = 0; d < 10; d++) '$d', if (grade >= 5) ',', if (grade >= 4) '/'},
+    primary => {
+      for (final r in _numbers)
+        for (final k in r) k.insert ?? k.label,
+      '(',
+      ')',
+      '<',
+      '>',
+      '/',
+    },
+    full => {
+      for (final r in [..._numbers, ..._symbols, _extra])
+        for (final k in r) k.insert ?? k.label,
+    },
+  };
 
   static int gradeOf(String skill) =>
       int.tryParse(RegExp(r'^m(\d+)\.').firstMatch(skill)?.group(1) ?? '') ?? 12;
@@ -103,11 +121,15 @@ class MathKeyboard extends StatelessWidget {
     this.enabled = true,
     this.pad = MathPad.full,
     this.grade = 12,
+    this.extra = const [],
   });
 
   final void Function(MKey) onKey;
   final bool enabled;
   final MathPad pad;
+
+  /// Keys this question needs that the pad may lack ("giờ", "phút", "cm²"): a row above the pad.
+  final List<MKey> extra;
 
   /// The question's grade, for the small differences inside a pad (decimal comma, fractions).
   final int grade;
@@ -130,7 +152,12 @@ class MathKeyboard extends StatelessWidget {
         for (final (i, r) in rows.indexed) ...[if (i > 0) const SizedBox(height: 8), row(r, bg)],
       ],
     );
-    final Widget keys = switch (pad) {
+    final have = pad.types(grade);
+    final more = [
+      for (final k in extra)
+        if (!have.contains(k.insert ?? k.label)) k,
+    ];
+    final Widget pads = switch (pad) {
       MathPad.number => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -184,6 +211,9 @@ class MathKeyboard extends StatelessWidget {
         ],
       ),
     };
+    final Widget keys = more.isEmpty
+        ? pads
+        : Column(children: [row(more.take(6).toList(), C.violet50), const SizedBox(height: 12), pads]);
     return Semantics(
       label: 'Bàn phím toán',
       child: Container(

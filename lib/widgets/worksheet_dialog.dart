@@ -62,7 +62,6 @@ class WorksheetDialog extends StatefulWidget {
 
 class _WorksheetDialogState extends State<WorksheetDialog> {
   bool _topics = false;
-  final List<String> _picked = [];
   int _count = 10;
   String _difficulty = 'auto';
   String? _open;
@@ -75,23 +74,38 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
     _open = (groups.where((g) => g.status == 'current').firstOrNull ?? groups.firstOrNull)?.key;
   }
 
-  void _toggle(List<String> codes) {
+  /// Picks are kept per chapter: the "Ôn tập" chapters repeat earlier chapters' topics, and dropping
+  /// one chapter must not drop what was picked in another.
+  final List<(String, String)> _sel = []; // (chapter key, topic code)
+
+  /// The topics to send, each once, in the order they were picked.
+  List<String> get _picked => [
+    for (final (i, (_, c)) in _sel.indexed)
+      if (_sel.indexWhere((p) => p.$2 == c) == i) c,
+  ];
+
+  void _toggle(String group, List<String> codes) {
     setState(() {
       _note = null;
-      if (codes.every(_picked.contains)) {
-        _picked.removeWhere(codes.contains);
+      if (codes.every((c) => _sel.contains((group, c)))) {
+        _sel.removeWhere((p) => p.$1 == group && codes.contains(p.$2));
         return;
       }
       for (final c in codes) {
-        if (_picked.contains(c)) continue;
-        if (_picked.length >= maxTopics) {
+        if (_sel.contains((group, c))) continue;
+        if (!_picked.contains(c) && _picked.length >= maxTopics) {
           _note = 'Một phiếu có tối đa $maxTopics chủ đề.';
           break;
         }
-        _picked.add(c);
+        _sel.add((group, c));
       }
     });
   }
+
+  void _drop(String code) => setState(() {
+    _note = null;
+    _sel.removeWhere((p) => p.$2 == code);
+  });
 
   String _name(String code) =>
       widget.groups.expand((g) => g.topics).where((t) => t.code == code).firstOrNull?.name ?? code;
@@ -153,12 +167,13 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
                           Text('Đã chọn ${_picked.length}/$maxTopics', style: const TextStyle(color: C.sub)),
                           if (current != null)
                             TextButton(
-                              onPressed: () => _toggle([for (final t in current.topics) t.code]),
+                              onPressed: () => _toggle(current.key, [for (final t in current.topics) t.code]),
                               child: const Text('+ Chương đang học'),
                             ),
                           if (previous != null)
                             TextButton(
-                              onPressed: () => _toggle([for (final t in previous.topics) t.code]),
+                              onPressed: () =>
+                                  _toggle(previous.key, [for (final t in previous.topics) t.code]),
                               child: const Text('+ Ôn chương trước'),
                             ),
                         ],
@@ -171,7 +186,7 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
                             for (final c in _picked)
                               InputChip(
                                 label: Text(_name(c)),
-                                onDeleted: () => _toggle([c]),
+                                onDeleted: () => _drop(c),
                                 backgroundColor: C.violet50,
                               ),
                           ],
@@ -226,7 +241,7 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
                     onPressed: ready
                         ? () => Navigator.pop<WorksheetRequest>(context, (
                             count: _count,
-                            skills: _topics ? List.of(_picked) : <String>[],
+                            skills: _topics ? _picked : <String>[],
                             difficulty: _difficulty,
                           ))
                         : null,
@@ -242,7 +257,7 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
   }
 
   List<Widget> _group(TopicGroup g) {
-    final all = g.topics.isNotEmpty && g.topics.every((t) => _picked.contains(t.code));
+    final all = g.topics.isNotEmpty && g.topics.every((t) => _sel.contains((g.key, t.code)));
     return [
       ListTile(
         dense: true,
@@ -266,7 +281,7 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
         ),
         onTap: () => setState(() => _open = _open == g.key ? null : g.key),
         trailing: TextButton(
-          onPressed: () => _toggle([for (final t in g.topics) t.code]),
+          onPressed: () => _toggle(g.key, [for (final t in g.topics) t.code]),
           child: Text(all ? 'Bỏ cả chương' : 'Chọn cả chương'),
         ),
       ),
@@ -280,8 +295,8 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
               for (final t in g.topics)
                 FilterChip(
                   label: Text(t.name),
-                  selected: _picked.contains(t.code),
-                  onSelected: (_) => _toggle([t.code]),
+                  selected: _sel.contains((g.key, t.code)),
+                  onSelected: (_) => _toggle(g.key, [t.code]),
                   selectedColor: C.violet50,
                   checkmarkColor: C.violet,
                 ),
