@@ -210,4 +210,9 @@ void main() {
     expect(homeworkGroup(finished, 'done', today), 'Tuần này');
     expect(homeworkGroup(finished, 'open', today), isNull);
   });
+
+  test('read aloud: emoji are not read', () {
+    expect(speakableText('Hôm nay bạn vui phải không? ⭐😊👍🏽 ✨'), 'Hôm nay bạn vui phải không?');
+    expect(speakableText('Chào Duy! 👋 Mình học nhé ❤️'), 'Chào Duy! Mình học nhé');
+  });
 }

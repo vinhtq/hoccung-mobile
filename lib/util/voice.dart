@@ -217,9 +217,17 @@ List<(String, String)> speechParts(String text) {
   ];
 }
 
+final _emoji = RegExp(
+  r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}'
+  r'\u{25A0}-\u{25FF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]',
+  unicode: true,
+);
+
 /// A tutor message as it should sound: no drawing specs, Markdown marks or LaTeX commands.
 String speakableText(String md) {
   var t = md.replaceAll(RegExp(r'```[\s\S]*?```'), ' ');
+  // Emoji are for the eyes: a voice would read ⭐ as "ngôi sao".
+  t = t.replaceAll(_emoji, '');
   t = t.replaceAllMapped(RegExp(r'\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}'), (m) => '${m[1]} phần ${m[2]}');
   t = t.replaceAllMapped(RegExp(r'\\sqrt\{([^{}]*)\}'), (m) => 'căn bậc hai của ${m[1]}');
   const words = {
