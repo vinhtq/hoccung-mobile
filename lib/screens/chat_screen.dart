@@ -883,7 +883,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           if (!compact) ...[
             const SizedBox(height: 6),
             const Text(
-              'Học cùng là AI và có thể sai. Phép tính được kiểm tra bằng SymPy.',
+              'Học cùng là AI và có thể sai. Phép tính được máy kiểm tra lại.',
               style: TextStyle(fontSize: 11, color: C.sub),
             ),
           ],
@@ -1098,7 +1098,7 @@ class _BubbleState extends ConsumerState<_Bubble> {
                               dense: true,
                               title: const Align(
                                 alignment: Alignment.centerLeft,
-                                child: Chip2('✓ Đã kiểm tra bằng SymPy', fg: C.ok, bg: C.okBg),
+                                child: Chip2('✓ Đã kiểm tra', fg: C.ok, bg: C.okBg),
                               ),
                               children: [
                                 for (final t in checked)

@@ -81,6 +81,10 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
   (String, String)? _read; // (where it went, TeX or text of what was read)
 
   Item get item => widget.item;
+
+  /// Answers that are words (Ngữ văn / Tiếng Việt, Tiếng Anh, a written answer), not maths.
+  bool get _words =>
+      item.subject == Subject.literature || item.subject == Subject.english || item.kind == 'text';
   bool get _isChoice => item.kind == 'choice';
   bool get _isText => item.kind == 'text';
 
@@ -767,9 +771,12 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
           if (_solution?.tex != null)
             row(
               1,
-              RichMath('\$${_solution!.tex}\$', fontSize: 17),
+              // Ngữ văn / Tiếng Việt and Tiếng Anh keys are words: plain text, not the maths font.
+              _words
+                  ? Text(_solution!.tex!, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600))
+                  : RichMath('\$${_solution!.tex}\$', fontSize: 17),
               tone: Tone.ok,
-              label: 'Đã kiểm tra bằng SymPy',
+              label: 'Đã kiểm tra',
             )
           else
             Container(
@@ -815,7 +822,7 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
                   ],
                 ),
               ),
-              const Chip2('Đã kiểm tra bằng SymPy ✓', fg: C.ok, bg: Colors.white),
+              const Chip2('Đã kiểm tra ✓', fg: C.ok, bg: Colors.white),
             ],
           ),
         ),
