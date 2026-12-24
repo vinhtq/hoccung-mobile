@@ -257,6 +257,17 @@ jobs:
             --obfuscate --split-debug-info=build/symbols
           ls -d build/ios/archive/Runner.xcarchive
 
+      # --no-codesign leaves the push entitlement out of the archive; the export below keeps the
+      # entitlements the archived app carries, so give it them with an ad-hoc signature first.
+      - name: Push entitlement
+        run: |
+          app=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+          # Nested code first: codesign refuses a bundle whose frameworks are unsigned.
+          find "$app/Frameworks" -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) \
+            -exec codesign --force --sign - {} \; 2>/dev/null || true
+          codesign --force --sign - --entitlements ios/Runner/Runner.entitlements "$app"
+          codesign -d --entitlements - "$app"
+
       - name: Export options
         run: |
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
@@ -286,6 +297,10 @@ jobs:
             -authenticationKeyIssuerID "${{ secrets.ASC_ISSUER_ID }}"
           ipa=$(ls "$RUNNER_TEMP"/export/*.ipa | head -1)
           mv "$ipa" "$RUNNER_TEMP/export/hoccung-$BUILD_NUMBER.ipa"
+          # Push notifications need aps-environment in the signed app.
+          mkdir -p "$RUNNER_TEMP/check" && unzip -q -o "$RUNNER_TEMP/export/hoccung-$BUILD_NUMBER.ipa" -d "$RUNNER_TEMP/check"
+          codesign -d --entitlements - "$RUNNER_TEMP"/check/Payload/Runner.app 2>/dev/null | tee "$RUNNER_TEMP/ent.txt" | grep -q aps-environment \
+            || { echo "::error::The signed app has no push entitlement (aps-environment)."; cat "$RUNNER_TEMP/ent.txt"; exit 1; }
 
       # Kept before uploading, so the .ipa is there even if the upload fails.
       - name: Keep the .ipa

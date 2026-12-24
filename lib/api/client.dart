@@ -224,6 +224,11 @@ class ApiClient {
 
   /// Deletes the learner (the screen asks to confirm). A soft delete: the server keeps the data.
   Future<void> deleteProfile(String id) => _send('DELETE', '/profiles/$id');
+
+  /// Push notifications (backend app/account/push.py): this device's FCM token for the family.
+  Future<void> addPushDevice(String token, String platform) =>
+      _send('POST', '/push/devices', {'token': token, 'platform': platform});
+  Future<void> removePushDevice(String token) => _send('POST', '/push/devices/remove', {'token': token});
   Future<void> activateProfile(String id) => post('/profiles/$id/activate');
   Future<void> deactivateProfile() => post('/profiles/deactivate');
 

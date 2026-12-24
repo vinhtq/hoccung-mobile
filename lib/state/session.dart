@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/client.dart';
 import '../api/models.dart';
+import 'push.dart';
 import 'rewards.dart';
 
 final apiProvider = Provider<ApiClient>((ref) => ApiClient());
@@ -80,6 +81,7 @@ class SessionController extends Notifier<SessionState> {
   }
 
   Future<void> logout() async {
+    await PushService.unregister(_api);
     try {
       await _api.logout();
     } catch (_) {

@@ -10,6 +10,8 @@ dependencies:
   app_links: ^7.2.2
   audioplayers: ^6.8.1
   cunning_document_scanner: ^3.1.0
+  firebase_core: ^5.3.0
+  firebase_messaging: ^17.2.0
   flutter:
     sdk: flutter
   flutter_local_notifications: ^23.2.0

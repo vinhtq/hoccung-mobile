@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api/client.dart';
 import 'router.dart';
+import 'state/push.dart';
 import 'state/session.dart';
 import 'theme.dart';
 
@@ -33,6 +34,12 @@ class _HocCungAppState extends ConsumerState<HocCungApp> {
     // Tablet-first: the app is designed for iPad, landscape and portrait.
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     _links = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+    // Push notifications once a family is signed in (at each start too: the token can change).
+    ref.listenManual(sessionProvider, (before, now) {
+      if (now.loggedIn && !(before?.loggedIn ?? false)) {
+        PushService.register(ref.read(apiProvider), open: (route) => ref.read(routerProvider).go(route));
+      }
+    }, fireImmediately: true);
   }
 
   /// A sign-in link from the email: hoccung://xac-thuc?token=… (from the web page the email
