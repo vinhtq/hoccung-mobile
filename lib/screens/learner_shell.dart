@@ -11,6 +11,7 @@ const _tabs = [
   ('/luyen-tap', 'Luyện tập', Icons.edit_note_outlined, Icons.edit_note),
   ('/bai-tap', 'Bài tập', Icons.assignment_outlined, Icons.assignment),
   ('/tien-do', 'Tiến độ', Icons.insights_outlined, Icons.insights),
+  ('/vui-choi', 'Vui chơi', Icons.celebration_outlined, Icons.celebration),
 ];
 
 /// The learner area on a tablet: a rail on the left (Hỏi bài, Luyện tập, Bài tập, Tiến độ), the learner
@@ -24,7 +25,12 @@ class LearnerShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final learner = ref.watch(sessionProvider).learner;
-    final index = _tabs.indexWhere((t) => location.startsWith(t.$1));
+    // From lớp 6 the games tab is "Thử thách" (the calmer version of the same page).
+    final tabs = [
+      for (final t in _tabs)
+        t.$1 == '/vui-choi' && !(learner?.funEffects ?? false) ? (t.$1, 'Thử thách', t.$3, t.$4) : t,
+    ];
+    final index = tabs.indexWhere((t) => location.startsWith(t.$1));
     // With the keyboard up the rail is short: only the tabs stay (and scroll if they must).
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Scaffold(
@@ -41,7 +47,7 @@ class LearnerShell extends ConsumerWidget {
                   ? ListView(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       children: [
-                        for (final (i, t) in _tabs.indexed)
+                        for (final (i, t) in tabs.indexed)
                           _RailButton(
                             label: t.$2,
                             icon: i == index ? t.$4 : t.$3,
@@ -57,7 +63,7 @@ class LearnerShell extends ConsumerWidget {
                         const SizedBox(height: 4),
                         const Text('Học cùng', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
                         const SizedBox(height: 20),
-                        for (final (i, t) in _tabs.indexed)
+                        for (final (i, t) in tabs.indexed)
                           _RailButton(
                             label: t.$2,
                             icon: i == index ? t.$4 : t.$3,

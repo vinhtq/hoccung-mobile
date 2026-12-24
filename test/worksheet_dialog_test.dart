@@ -50,12 +50,16 @@ void main() {
     expect(groups[1].topics.map((t) => t.code), ['m2.clock', 'm2.calendar']);
   });
 
-  test('without a book: skills by grade, up to the learner', () {
-    final groups = topicGroups(null, const [
+  test('without a book: only the skills of the grade of the learner', () {
+    const skills = [
       (code: 'm1.a', name: 'A', grade: 1),
       (code: 'm2.b', name: 'B', grade: 2),
-    ]);
-    expect(groups.map((g) => g.title), ['Lớp 2', 'Lớp 1']);
+      (code: 'm12.c', name: 'C', grade: 12),
+    ];
+    expect(topicGroups(null, skills, grade: 12).map((g) => g.title), ['Lớp 12']);
+    expect(topicGroups(null, skills, grade: 2).single.topics.map((t) => t.code), ['m2.b']);
+    // no topics for grade 7 yet: the nearest grade below
+    expect(topicGroups(null, skills, grade: 7).map((g) => g.title), ['Lớp 2']);
   });
 
   testWidgets('pick the current chapter and the previous one, hard questions', (tester) async {

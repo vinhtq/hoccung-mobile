@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api/client.dart';
+import '../api/fun.dart';
 import '../api/models.dart';
 import '../state/session.dart';
 import '../theme.dart';
@@ -106,6 +107,7 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
                       tone: Tone.warn,
                     ),
                   ),
+                const _ChallengeNotices(),
                 const Text('Ai đang học?', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 4),
                 const Text(
@@ -253,8 +255,10 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
   late final _name = TextEditingController(text: widget.existing?.displayName ?? '');
   late final _year = TextEditingController(text: widget.existing?.birthYear.toString() ?? '');
   late int? _grade = widget.existing?.grade;
-  late String _series = widget.existing?.bookSeries ?? 'kntt';
+  // One textbook series for everyone (Kết nối tri thức, the most used); no longer asked (23/12/2026).
+  final String _series = 'kntt';
   late bool _fun = widget.existing?.funEffects ?? true;
+  late bool _league = widget.existing?.leagueOn ?? false;
   String? _error;
   bool _busy = false;
 
@@ -292,6 +296,7 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
           // Sent only when changed: left alone it follows the grade (on for lớp 1–5).
           funEffects: _fun != old.funEffects ? _fun : null,
         );
+        if (_league != old.leagueOn) await api.setChildLeague(old.id, _league);
       } else {
         await api.createProfile(_name.text.trim(), year, _grade, _series);
       }
@@ -386,17 +391,6 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
             onChanged: (g) => setState(() => _grade = g),
           ),
           const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            initialValue: _series,
-            decoration: const InputDecoration(
-              labelText: 'Bộ sách Toán ở trường',
-              helperText: 'Học cùng gợi ý bài theo đúng thứ tự của bộ sách này.',
-            ),
-            items: [
-              for (final e in bookSeriesNames.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-            ],
-            onChanged: (v) => setState(() => _series = v ?? 'kntt'),
-          ),
           if (_editing) ...[
             const SizedBox(height: 8),
             SwitchListTile(
@@ -406,6 +400,16 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
               title: const Text('Hiệu ứng vui khi trả lời đúng'),
               subtitle: const Text(
                 'Sao ⭐, pháo giấy, tiếng «ting» và sticker sưu tập. Mặc định bật cho lớp 1–5.',
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _league,
+              onChanged: (v) => setState(() => _league = v),
+              title: const Text('Cho con tham gia Giải đấu tuần'),
+              subtitle: const Text(
+                'Thi điểm luyện tập với các bạn cùng lớp. Các bạn khác chỉ thấy một biệt danh tự đặt, '
+                'không thấy tên thật, trường hay ảnh, và không nhắn tin được cho nhau. Tắt được bất cứ lúc nào.',
               ),
             ),
           ],
@@ -502,6 +506,49 @@ class _PasswordDialogState extends ConsumerState<_PasswordDialog> {
     actions: [
       TextButton(onPressed: () => Navigator.pop(context), child: Text(_done ? 'Đóng' : 'Hủy')),
       if (!_done) BrandButton(label: 'Lưu', onPressed: _save),
+    ],
+  );
+}
+
+/// Challenges the children finished (a parent's reward on a homework set), until "Đã biết".
+class _ChallengeNotices extends ConsumerStatefulWidget {
+  const _ChallengeNotices();
+
+  @override
+  ConsumerState<_ChallengeNotices> createState() => _ChallengeNoticesState();
+}
+
+class _ChallengeNoticesState extends ConsumerState<_ChallengeNotices> {
+  List<ChallengeNotice> _list = [];
+
+  @override
+  void initState() {
+    super.initState();
+    ref
+        .read(apiProvider)
+        .challenges()
+        .then((l) => mounted ? setState(() => _list = l) : null, onError: (_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final c in _list)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Notice(
+            '🏆 ${c.name} đã làm xong «${c.title}». Phần thưởng đã hứa: ${c.challenge}',
+            tone: Tone.warn,
+            action: TextButton(
+              onPressed: () async {
+                await ref.read(apiProvider).challengeSeen(c.id);
+                if (mounted) setState(() => _list = [..._list.where((x) => x.id != c.id)]);
+              },
+              child: const Text('Đã biết'),
+            ),
+          ),
+        ),
+      if (_list.isNotEmpty) const SizedBox(height: 8),
     ],
   );
 }

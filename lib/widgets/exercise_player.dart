@@ -224,6 +224,13 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
         _done = r.done;
         _solution = r.solution ?? _solution;
         _result = true;
+        if (r.challengeDone != null) {
+          _notice = (
+            Tone.warn,
+            '🏆 Bạn đã hoàn thành thử thách của bố mẹ! Phần thưởng: ${r.challengeDone}. '
+                'Bố mẹ đã nhận được thông báo.',
+          );
+        }
       });
       Rewards.show(r.reward);
       widget.onAnswered?.call(r);

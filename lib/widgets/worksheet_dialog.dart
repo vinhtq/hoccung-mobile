@@ -24,8 +24,9 @@ class TopicGroup {
   final String? status; // current | upcoming | done (textbook chapters only)
 }
 
-/// Chapters of the learner's textbook, or, without book data, the skills of each grade up to theirs.
-List<TopicGroup> topicGroups(Book? book, List<({String code, String name, int grade})> skills) {
+/// Chapters of the learner's textbook, or, without book data, the skills of the learner's own grade
+/// (of the nearest grade below when the subject has none for it yet).
+List<TopicGroup> topicGroups(Book? book, List<({String code, String name, int grade})> skills, {int? grade}) {
   if (book != null && book.chapters.isNotEmpty) {
     return [
       for (final c in book.chapters)
@@ -38,23 +39,25 @@ List<TopicGroup> topicGroups(Book? book, List<({String code, String name, int gr
         ], status: c.status),
     ];
   }
-  final grade = book?.grade ?? 12;
-  final grades = {for (final s in skills) s.grade}.where((g) => g <= grade).toList()..sort((a, b) => b - a);
+  final mine = grade ?? book?.grade ?? 12;
+  final below = {for (final s in skills) s.grade}.where((g) => g <= mine);
+  if (below.isEmpty) return [];
+  final g = below.reduce((a, b) => a > b ? a : b);
   return [
-    for (final g in grades)
-      TopicGroup('grade-$g', 'Lớp $g', [
-        for (final s in skills)
-          if (s.grade == g) (code: s.code, name: s.name),
-      ]),
+    TopicGroup('grade-$g', 'Lớp $g', [
+      for (final s in skills)
+        if (s.grade == g) (code: s.code, name: s.name),
+    ]),
   ];
 }
 
 /// Phiếu bài tập: Học cùng picks the questions, or the learner picks up to six topics (a whole
 /// chapter, one or two lessons), how many questions and how hard.
 class WorksheetDialog extends StatefulWidget {
-  const WorksheetDialog({super.key, required this.groups});
+  const WorksheetDialog({super.key, required this.groups, this.subject = 'Toán'});
 
   final List<TopicGroup> groups;
+  final String subject;
 
   @override
   State<WorksheetDialog> createState() => _WorksheetDialogState();
@@ -136,9 +139,9 @@ class _WorksheetDialogState extends State<WorksheetDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Tạo phiếu bài tập Toán',
-                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+              Text(
+                'Tạo phiếu bài tập ${widget.subject}',
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 16),
               Wrap(

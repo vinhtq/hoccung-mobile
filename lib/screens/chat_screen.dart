@@ -68,12 +68,44 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _cue++;
   });
 
+  // Primary learners: the character says a few words (a cheer for a right answer, the streak).
+  String? _say;
+  Timer? _sayTimer;
+  static const _cheers = [
+    'Giỏi quá! 🎉',
+    'Chính xác luôn! ⭐',
+    'Tuyệt vời! 👏',
+    'Bạn làm được rồi! 💪',
+    'Hay lắm! 🌟',
+  ];
+
+  void _speak(String text) {
+    if (!(ref.read(sessionProvider).learner?.funEffects ?? false)) return;
+    _sayTimer?.cancel();
+    setState(() => _say = text);
+    _sayTimer = Timer(const Duration(milliseconds: 3500), () => mounted ? setState(() => _say = null) : null);
+  }
+
+  Future<void> _greetStreak() async {
+    if (!(ref.read(sessionProvider).learner?.funEffects ?? false)) return;
+    try {
+      final t = await _api.funToday();
+      final left = t.quests.where((q) => !q.done).length;
+      if (t.streak > 1) {
+        _speak('🔥 ${t.streak} ngày liên tiếp rồi! Cố lên nhé!');
+      } else if (left > 0) {
+        _speak('Hôm nay còn $left nhiệm vụ nho nhỏ đó!');
+      }
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     preloadMascot(const [Mood.idle, Mood.chao, Mood.dangNghi, Mood.dangNoi, Mood.vuiMung]);
     _load();
+    _greetStreak();
   }
 
   Future<void> _load() async {
@@ -348,6 +380,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             final talked = talkingSince == null ? 0 : DateTime.now().difference(talkingSince).inMilliseconds;
             if (rewarded) {
               _act(Mood.vuiMung); // a right answer: he cheers
+              _speak(_cheers[DateTime.now().millisecond % _cheers.length]);
             } else if (talked < 1500 && talkingSince != null) {
               Timer(Duration(milliseconds: 1500 - talked), () {
                 if (mounted && _mood == Mood.dangNoi) _act(Mood.idle);
@@ -462,6 +495,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     Voice.instance.stopListening();
     Voice.instance.stopSpeaking();
     _sleepTimer?.cancel();
+    _sayTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _nudgeTimer?.cancel();
     _text.dispose();
@@ -484,6 +518,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           child: Column(
             children: [
               if (!typing || _active == null) _header(),
+              if (_active != null && !typing) _goalBar(),
               Expanded(
                 child: _active == null
                     ? _PickSubject(
@@ -630,6 +665,74 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     ),
   );
 
+  static const _endSession = 'Mình muốn dừng ở đây, tổng kết giúp mình nhé.';
+
+  /// The session goal as a progress bar (the latest `goal` block), and "Dừng và tổng kết".
+  Widget _goalBar() {
+    Goal? goal;
+    for (final m in _messages.reversed) {
+      if (m.isUser) continue;
+      goal = goalOf(m.content);
+      if (goal != null) break;
+    }
+    final canEnd = !_sending && _messages.any((m) => m.isUser);
+    if (goal == null && !canEnd) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: C.line)),
+      ),
+      child: Row(
+        children: [
+          if (goal != null) ...[
+            const Text('🎯', style: TextStyle(fontSize: 18)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    goal.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      for (var i = 0; i < goal.steps; i++)
+                        Expanded(
+                          child: Container(
+                            height: 8,
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: i < goal.done ? C.violet : C.violet100,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${goal.done}/${goal.steps}',
+              style: const TextStyle(fontSize: 13, color: C.sub, fontWeight: FontWeight.w700),
+            ),
+          ] else
+            const Spacer(),
+          if (canEnd) ...[
+            const SizedBox(width: 12),
+            OutlinedButton(onPressed: () => _sendText(_endSession), child: const Text('Dừng và tổng kết')),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _conversation(String name) {
     final intro = _active!.itemId != null
         ? 'Mình đã xem câu bạn vừa làm và các câu trả lời của bạn. Bạn chưa hiểu chỗ nào? Ví dụ: "Bước đầu tiên làm thế nào?"'
@@ -693,7 +796,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Mascot(mood: _mood, cue: _cue, size: compact ? 52 : 88),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Mascot(mood: _mood, cue: _cue, size: compact ? 52 : 88),
+                  if (_say != null)
+                    Positioned(
+                      left: 4,
+                      bottom: (compact ? 52 : 88) + 4,
+                      child: Container(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: C.warnBg,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: const Color(0xFFFDE68A)),
+                        ),
+                        child: Text(
+                          _say!,
+                          style: const TextStyle(fontWeight: FontWeight.w700, color: C.warn, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: CallbackShortcuts(
@@ -1001,7 +1127,8 @@ class _BubbleState extends ConsumerState<_Bubble> {
                         builder: (_) {
                           final on = Voice.instance.speaking == m.content;
                           return TextButton.icon(
-                            onPressed: () => Voice.instance.toggleSpeak(m.content),
+                            onPressed: () =>
+                                Voice.instance.toggleSpeak(m.content, fetch: ref.read(apiProvider).speech),
                             icon: Icon(on ? Icons.stop_rounded : Icons.volume_up_rounded, size: 20),
                             label: Text(on ? 'Dừng đọc' : 'Đọc to', style: const TextStyle(fontSize: 13)),
                             style: TextButton.styleFrom(foregroundColor: C.violet),

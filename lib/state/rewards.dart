@@ -46,6 +46,9 @@ class Rewards {
     _chime(r.sticker != null);
   }
 
+  /// A short chime for a game (a hit on the boss, a matched pair), when the sound is on.
+  static void ding() => _chime(false);
+
   static Future<void> _chime(bool big) async {
     if (!soundOn.value) return;
     try {

@@ -2,6 +2,11 @@
 // Both run on the device's own speech services (iOS Speech / Android SpeechRecognizer and the
 // system text-to-speech voice): free, nothing goes to our servers.
 
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -20,6 +25,12 @@ class Voice {
   /// The text of the message being read aloud, so its button can show "stop".
   String? speaking;
   void Function()? onSpeakingChanged;
+
+  // Server voice (POST /v1/speech): the young "marin" voice chosen for the app, one voice for the
+  // whole message, English read by a native speaker. Audio already fetched is kept as a file.
+  AudioPlayer? _player;
+  final Map<String, String> _files = {};
+  bool _serverOff = false; // daily server reads used up: the device voice until the app restarts
 
   /// Asks for microphone and speech permission the first time. False when refused or unavailable.
   Future<bool> canListen() async {
@@ -83,29 +94,78 @@ class Voice {
   }
 
   /// Reads a message aloud; reading the same message again stops it.
-  Future<void> toggleSpeak(String message) async {
+  /// Reads a message aloud; reading it again stops it. With [fetch] (ApiClient.speech) the server
+  /// voice is tried first; the device voice reads when it is not available.
+  Future<void> toggleSpeak(
+    String message, {
+    Future<Uint8List> Function(List<(String, String)>)? fetch,
+  }) async {
     await _initTts();
     if (speaking == message) return stopSpeaking();
     final run = ++_run;
     await _tts.stop();
+    await _player?.stop();
     speaking = message;
     onSpeakingChanged?.call();
-    // English words in a Vietnamese answer ("The grass is green") are read by an English voice.
-    for (final (lang, part) in speechParts(speakableText(message))) {
+    final parts = speechParts(speakableText(message));
+    if (fetch != null && parts.isNotEmpty && await _playServer(run, parts, fetch)) return;
+    for (final (lang, part) in parts) {
       if (run != _run) return;
       await _useLanguage(lang);
       if (run != _run) return;
       await _tts.speak(part);
     }
+    _finished(run);
+  }
+
+  void _finished(int run) {
     if (run == _run) {
       speaking = null;
       onSpeakingChanged?.call();
     }
   }
 
+  /// True when the server voice is playing it (or the read was stopped meanwhile).
+  Future<bool> _playServer(
+    int run,
+    List<(String, String)> parts,
+    Future<Uint8List> Function(List<(String, String)>) fetch,
+  ) async {
+    final key = parts.map((p) => '${p.$1}:${p.$2}').join('|');
+    var path = _files[key];
+    if (path == null) {
+      if (_serverOff) return false;
+      try {
+        final bytes = await fetch(parts);
+        final file = File('${Directory.systemTemp.path}/hoccung_voice_${key.hashCode.toUnsigned(32)}.mp3');
+        await file.writeAsBytes(bytes, flush: true);
+        path = _files[key] = file.path;
+      } catch (e) {
+        if ('$e'.contains('out_of_speech_reads')) _serverOff = true;
+        debugPrint('server voice: $e');
+        return run != _run;
+      }
+    }
+    if (run != _run) return true;
+    try {
+      final p = _player ??= AudioPlayer()..setReleaseMode(ReleaseMode.stop);
+      await p.setAudioContext(
+        AudioContextConfig(focus: AudioContextConfigFocus.gain, respectSilence: false).build(),
+      );
+      final done = p.onPlayerComplete.first;
+      await p.play(DeviceFileSource(path, mimeType: 'audio/mpeg'));
+      unawaited(done.then((_) => _finished(run)));
+      return true;
+    } catch (e) {
+      debugPrint('server voice play: $e');
+      return run != _run;
+    }
+  }
+
   Future<void> stopSpeaking() async {
     if (!_ttsReady) return;
     _run++;
+    await _player?.stop();
     await _tts.stop();
     speaking = null;
     onSpeakingChanged?.call();

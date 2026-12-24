@@ -22,6 +22,7 @@ class Profile {
       primary = j['school_level'] == 'primary',
       bookSeries = j['book_series'] as String? ?? 'kntt',
       funEffects = j['fun_effects'] as bool? ?? j['school_level'] == 'primary',
+      leagueOn = j['league_on'] as bool? ?? false,
       stars = j['stars'] as int? ?? 0;
 
   final String id;
@@ -41,6 +42,9 @@ class Profile {
 
   /// Stars, confetti and stickers for right answers: on for lớp 1–5 unless a parent turned them off.
   final bool funEffects;
+
+  /// Giải đấu tuần, turned on by a parent.
+  final bool leagueOn;
   final int stars;
 }
 
@@ -386,7 +390,8 @@ class AttemptResult {
       done = j['done'] as bool? ?? false,
       mastery = j['mastery'] == null ? null : Mastery.fromJson(j['mastery'] as Json),
       solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json),
-      reward = j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json);
+      reward = j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json),
+      challengeDone = (j['challenge_done'] as Json?)?['challenge'] as String?;
 
   final bool invalid;
   final String feedback;
@@ -397,6 +402,9 @@ class AttemptResult {
   final Mastery? mastery;
   final Solution? solution;
   final Reward? reward;
+
+  /// This answer finished a parent's challenge set: the promised reward.
+  final String? challengeDone;
 }
 
 class SkillProgress {
@@ -479,11 +487,17 @@ class HomeworkSummary {
       status = j['status'] as String,
       createdAt = _date(j['created_at']),
       finishedAt = _date(j['finished_at']),
-      archived = j['archived'] as bool? ?? false;
+      archived = j['archived'] as bool? ?? false,
+      challenge = j['challenge'] as String?,
+      challengeDone = j['challenge_done'] as bool? ?? false;
 
   final String id;
   final String title;
   final Subject subject;
+
+  /// A parent's challenge: what the learner gets for finishing the set.
+  final String? challenge;
+  final bool challengeDone;
 
   /// learner | parent
   final String createdBy;

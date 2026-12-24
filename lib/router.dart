@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'screens/album_screen.dart';
 import 'screens/chat_screen.dart';
+import 'screens/games_screen.dart';
 import 'screens/homework_screen.dart';
 import 'screens/learner_shell.dart';
 import 'screens/login_screen.dart';
@@ -72,6 +73,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, _) => const NoTransitionPage(child: ProgressScreen()),
           ),
           GoRoute(
+            path: '/vui-choi',
+            pageBuilder: (_, _) => const NoTransitionPage(child: GamesScreen()),
+          ),
+          GoRoute(
             path: '/album',
             pageBuilder: (_, _) => const NoTransitionPage(child: AlbumScreen()),
           ),
@@ -85,7 +90,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 String? _safeFrom(String? from) {
   if (from == null || !from.startsWith('/') || from.startsWith('//')) return null;
   final path = Uri.tryParse(from)?.path ?? '';
-  const learnerAreas = ['/hoc', '/luyen-tap', '/bai-tap', '/tien-do'];
+  const learnerAreas = ['/hoc', '/luyen-tap', '/bai-tap', '/tien-do', '/vui-choi'];
   return learnerAreas.any((a) => path == a || path.startsWith('$a/')) ? from : null;
 }
 

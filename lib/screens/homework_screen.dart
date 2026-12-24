@@ -124,24 +124,79 @@ class _HomeworkListScreenState extends ConsumerState<HomeworkListScreen> {
     });
   }
 
+  /// Subjects with practice questions, among the learner's (programming has none yet).
+  static const _practice = [
+    Subject.math,
+    Subject.physics,
+    Subject.chemistry,
+    Subject.literature,
+    Subject.english,
+  ];
+
   Future<void> _create() async {
     final api = ref.read(apiProvider);
+    final learner = ref.read(sessionProvider).learner;
+    final subjects = [
+      for (final s in _practice)
+        if (learner == null || learner.subjects.contains(s)) s,
+    ];
+    final subject = subjects.length <= 1
+        ? (subjects.firstOrNull ?? Subject.math)
+        : await showDialog<Subject>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: const Text('Phiếu bài tập môn nào?'),
+              children: [
+                for (final s in subjects)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(ctx, s),
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: Color(s.bg),
+                          child: Text(
+                            s.icon,
+                            style: TextStyle(color: Color(s.color), fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Text(
+                          s.labelFor(learner),
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          );
+    if (subject == null || !mounted) return;
     setState(() => _creating = true);
-    // Topics to pick from: the textbook's chapters, or the skills up to the learner's grade.
+    // Topics to pick from: the textbook's chapters, or the skills of the learner's grade.
     final (book, skills) = await (
-      api.book().then<Book?>((b) => b, onError: (_) => null),
-      api.skills().catchError((_) => <({String code, String name, int grade})>[]),
+      api.book(subject: subject).then<Book?>((b) => b, onError: (_) => null),
+      api.skills(subject: subject).catchError((_) => <({String code, String name, int grade})>[]),
     ).wait;
     if (!mounted) return;
     setState(() => _creating = false);
     final req = await showDialog<WorksheetRequest>(
       context: context,
-      builder: (_) => WorksheetDialog(groups: topicGroups(book, skills)),
+      builder: (_) => WorksheetDialog(
+        groups: topicGroups(book, skills, grade: learner?.grade),
+        subject: subject.labelFor(learner),
+      ),
     );
     if (req == null || !mounted) return;
     setState(() => _creating = true);
     try {
-      final hw = await api.createHomework(count: req.count, skills: req.skills, difficulty: req.difficulty);
+      final hw = await api.createHomework(
+        count: req.count,
+        skills: req.skills,
+        difficulty: req.difficulty,
+        subject: subject,
+      );
       if (mounted) context.go('/bai-tap/${hw.id}');
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
@@ -638,6 +693,17 @@ class _HomeworkDetailScreenState extends ConsumerState<HomeworkDetailScreen> {
                 'Đã làm ${hw.done}/${hw.total} · đúng ${hw.solved} · hạn ${_day(hw.dueAt)}',
                 style: const TextStyle(color: C.sub),
               ),
+              if (hw.challenge != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Chip2(
+                    hw.challengeDone
+                        ? '🏆 Đã hoàn thành thử thách: ${hw.challenge}'
+                        : '🏆 Thử thách của bố mẹ: làm xong để nhận «${hw.challenge}»',
+                    fg: C.warn,
+                    bg: C.warnBg,
+                  ),
+                ),
             ],
           ),
         ],

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../config.dart';
+import 'fun.dart';
 import 'models.dart';
 
 class ApiError implements Exception {
@@ -252,6 +253,21 @@ class ApiClient {
       Conversation.fromJson(await post('/conversations', {'subject': s.name}) as Json);
   Future<void> reportMessage(String id) => post('/messages/$id/report');
 
+  /// A message read aloud by the server voice, as MP3. Throws ApiError (429 out_of_speech_reads
+  /// when the daily reads are used up, 503 when there is no voice); the app then reads it itself.
+  Future<Uint8List> speech(List<(String, String)> parts) async {
+    final req = http.Request('POST', _uri('/speech'))
+      ..headers.addAll(_headers())
+      ..body = jsonEncode({
+        'parts': [
+          for (final (lang, text) in parts) {'lang': lang, 'text': text},
+        ],
+      });
+    final res = await http.Response.fromStream(await _http.send(req).timeout(const Duration(seconds: 45)));
+    if (res.statusCode >= 400) throw _error(res.statusCode, res.body);
+    return res.bodyBytes;
+  }
+
   /// Sends a learner message; the reply arrives as Server-Sent Events (start, delta, tool, done, error).
   Stream<Json> streamMessage(String conversationId, String text) =>
       _events('/conversations/$conversationId/messages', {'text': text});
@@ -383,6 +399,63 @@ class ApiClient {
       SheetReading.fromJson(await post('/homework/$homeworkId/scan', {'image': base64Encode(image)}) as Json);
 
   Future<Today> today() async => Today.fromJson(await get('/learning/today') as Json);
+
+  // ------------------------------------------------------------ games (fun.dart)
+
+  Future<FunToday> funToday() async => FunToday.fromJson(await get('/fun/today') as Json);
+  Future<(Reward, FunToday)> funClaim(String what) async {
+    final j = await post('/fun/claim', {'what': what}) as Json;
+    return (Reward.fromJson(j['reward'] as Json), FunToday.fromJson(j['today'] as Json));
+  }
+
+  Future<FunMap> funMap(Subject s) async => FunMap.fromJson(await get('/fun/map?subject=${s.name}') as Json);
+  Future<GameRun> startBoss(Subject s, String stage) async =>
+      GameRun.fromJson(await post('/fun/boss', {'subject': s.name, 'stage': stage}) as Json);
+  Future<GameRun> startSpeed(Subject s) async =>
+      GameRun.fromJson(await post('/fun/speed', {'subject': s.name}) as Json);
+  Future<RunResult> finishRun(String run) async =>
+      RunResult.fromJson(await post('/fun/runs/$run/finish') as Json);
+
+  /// A mini-game played on the device: word_match | flip_cards | math_race | formula_cards.
+  Future<({bool newBest, int best, Reward? reward})> played(String game, int score) async {
+    final j = await post('/fun/played', {'game': game, 'score': score}) as Json;
+    return (
+      newBest: j['new_best'] as bool,
+      best: j['best'] as int,
+      reward: j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json),
+    );
+  }
+
+  Future<List<CardPair>> cards(String kind, {Subject subject = Subject.math, int n = 8}) async {
+    final j = await get('/fun/cards?kind=$kind&subject=${subject.name}&n=$n') as Json;
+    return [for (final p in j['pairs'] as List) CardPair.fromJson(p as Json)];
+  }
+
+  Future<({List<Interest> all, List<String> mine, int max})> interests() async {
+    final j = await get('/fun/interests') as Json;
+    return (
+      all: [for (final i in j['all'] as List) Interest.fromJson(i as Json)],
+      mine: [for (final i in j['mine'] as List) (i as Json)['id'] as String],
+      max: j['max'] as int,
+    );
+  }
+
+  Future<List<String>> setInterests(List<String> ids) async {
+    final j = await _send('PUT', '/fun/interests', {'interests': ids}) as Json;
+    return [for (final i in j['mine'] as List) (i as Json)['id'] as String];
+  }
+
+  /// Giải đấu tuần (league.dart models in fun.dart).
+  Future<League> league() async => League.fromJson(await get('/league') as Json);
+  Future<void> leagueSeen(String week) => post('/league/seen', {'week': week});
+  Future<void> setChildLeague(String profileId, bool on, {bool newNick = false}) =>
+      _send('PUT', '/parent/profiles/$profileId/league', {'on': on, 'new_nick': newNick});
+
+  /// Parent area: challenges the children finished, until seen.
+  Future<List<ChallengeNotice>> challenges() async => [
+    for (final c in await get('/parent/challenges') as List) ChallengeNotice.fromJson(c as Json),
+  ];
+  Future<void> challengeSeen(String id) => post('/parent/challenges/$id/seen');
 
   Future<Book> book({Subject subject = Subject.math}) async =>
       Book.fromJson(await get('/learning/chapters?subject=${subject.name}') as Json);

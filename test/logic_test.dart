@@ -6,6 +6,7 @@ import 'package:hoccung/util/voice.dart';
 import 'package:hoccung/widgets/geometry.dart';
 import 'package:hoccung/widgets/graph.dart';
 import 'package:hoccung/widgets/math_keyboard.dart';
+import 'package:hoccung/widgets/motion.dart';
 import 'package:hoccung/widgets/rich_text.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -214,5 +215,35 @@ void main() {
   test('read aloud: emoji are not read', () {
     expect(speakableText('Hôm nay bạn vui phải không? ⭐😊👍🏽 ✨'), 'Hôm nay bạn vui phải không?');
     expect(speakableText('Chào Duy! 👋 Mình học nhé ❤️'), 'Chào Duy! Mình học nhé');
+  });
+
+  test('session goal, summary and motion blocks', () {
+    const reply =
+        'Mình bắt đầu nhé.\n\n```goal\n{"title": "Chu kì và tần số", "steps": 3, "done": 1}\n```\n\n'
+        '```summary\n{"learned": ["f = 1/T"], "review": ["Pha"], "next": "Tần số góc"}\n```\n\n'
+        '```visual\n{"type": "motion", "kind": "pendulum", "period": 0.4}\n```\n\n'
+        '```suggest\n["Bắt đầu thôi!", "Cho mình bài tập luôn"]\n```';
+    expect(goalOf(reply), (title: 'Chu kì và tần số', steps: 3, done: 1));
+    expect(summaryOf(reply)?.learned, ['f = 1/T']);
+    final split = splitVisuals(reply);
+    expect(split.body.trim(), 'Mình bắt đầu nhé.');
+    final motion = split.visuals.single as MotionSpec;
+    expect(motion.kind, 'pendulum');
+    expect(motion.shownPeriod, 1.5); // a fast swing is slowed down to be seen
+    expect(suggestionsOf(reply), ['Bắt đầu thôi!', 'Cho mình bài tập luôn']);
+    expect(goalOf('```goal\n{"title": "x", "steps": 0}\n```'), isNull);
+    expect(MotionSpec.tryParse({'type': 'motion', 'kind': 'rocket'}), isNull);
+  });
+
+  testWidgets('every motion kind draws', (tester) async {
+    for (final kind in MotionSpec.kinds) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Motion(spec: MotionSpec.tryParse({'type': 'motion', 'kind': kind})!)),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+    }
   });
 }
