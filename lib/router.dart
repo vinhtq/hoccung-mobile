@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'screens/album_screen.dart';
 import 'screens/chat_screen.dart';
 import 'screens/games_screen.dart';
+import 'screens/habits_screens.dart';
 import 'screens/homework_screen.dart';
 import 'screens/learner_shell.dart';
 import 'screens/login_screen.dart';
 import 'screens/practice_screen.dart';
 import 'screens/profiles_screen.dart';
 import 'screens/progress_screen.dart';
+import 'state/reminders.dart';
 import 'state/session.dart';
 import 'theme.dart';
 
@@ -43,7 +45,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/dang-nhap', builder: (_, _) => const LoginScreen()),
       GoRoute(path: '/phu-huynh', builder: (_, _) => const ProfilesScreen()),
       ShellRoute(
-        builder: (_, st, child) => LearnerShell(location: st.matchedLocation, child: child),
+        builder: (_, st, child) => _ReminderSync(
+          child: LearnerShell(location: st.matchedLocation, child: child),
+        ),
         routes: [
           GoRoute(
             path: '/hoc',
@@ -80,6 +84,18 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/album',
             pageBuilder: (_, _) => const NoTransitionPage(child: AlbumScreen()),
           ),
+          GoRoute(
+            path: '/so-tay',
+            pageBuilder: (_, _) => const NoTransitionPage(child: MistakesScreen()),
+          ),
+          GoRoute(
+            path: '/cua-hang',
+            pageBuilder: (_, _) => const NoTransitionPage(child: ShopScreen()),
+          ),
+          GoRoute(
+            path: '/on-thi',
+            pageBuilder: (_, _) => const NoTransitionPage(child: ExamScreen()),
+          ),
         ],
       ),
     ],
@@ -90,8 +106,46 @@ final routerProvider = Provider<GoRouter>((ref) {
 String? _safeFrom(String? from) {
   if (from == null || !from.startsWith('/') || from.startsWith('//')) return null;
   final path = Uri.tryParse(from)?.path ?? '';
-  const learnerAreas = ['/hoc', '/luyen-tap', '/bai-tap', '/tien-do', '/vui-choi'];
+  const learnerAreas = [
+    '/hoc',
+    '/luyen-tap',
+    '/bai-tap',
+    '/tien-do',
+    '/vui-choi',
+    '/so-tay',
+    '/cua-hang',
+    '/on-thi',
+  ];
   return learnerAreas.any((a) => path == a || path.startsWith('$a/')) ? from : null;
+}
+
+/// Schedules the learner's reminders on the device when their area opens and when the app comes back.
+class _ReminderSync extends ConsumerStatefulWidget {
+  const _ReminderSync({required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<_ReminderSync> createState() => _ReminderSyncState();
+}
+
+class _ReminderSyncState extends ConsumerState<_ReminderSync> {
+  late final AppLifecycleListener _life;
+
+  @override
+  void initState() {
+    super.initState();
+    ReminderService.sync(ref.read(apiProvider));
+    _life = AppLifecycleListener(onResume: () => ReminderService.sync(ref.read(apiProvider)));
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _Splash extends StatelessWidget {

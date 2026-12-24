@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../config.dart';
 import 'fun.dart';
+import 'habits.dart';
 import 'models.dart';
 
 class ApiError implements Exception {
@@ -456,6 +457,47 @@ class ApiClient {
     for (final c in await get('/parent/challenges') as List) ChallengeNotice.fromJson(c as Json),
   ];
   Future<void> challengeSeen(String id) => post('/parent/challenges/$id/seen');
+
+  // ------------------------------------------------------------ coming back every day (habits.dart)
+
+  Future<ReviewState> review() async => ReviewState.fromJson(await get('/review') as Json);
+  Future<RoundRun> startReview() async => RoundRun.fromJson(await post('/review/start') as Json);
+  Future<MistakeBook> mistakes() async => MistakeBook.fromJson(await get('/mistakes') as Json);
+  Future<RoundRun> startMistakes([String? mistake]) async =>
+      RoundRun.fromJson(await post('/mistakes/start', {'mistake': mistake}) as Json);
+  Future<Shop> shop() async => Shop.fromJson(await get('/shop') as Json);
+  Future<Shop> buy(String item) async => Shop.fromJson(await post('/shop/buy', {'item': item}) as Json);
+  Future<Shop> wear(String slot, String? item) async =>
+      Shop.fromJson(await post('/shop/wear', {'slot': slot, 'item': item}) as Json);
+
+  /// What to schedule as local notifications (empty unless a parent turned reminders on).
+  Future<Reminders> reminders() async => Reminders.fromJson(await get('/reminders') as Json);
+  Future<Reminders> childReminders(String profileId) async =>
+      Reminders.fromJson(await get('/parent/profiles/$profileId/reminders') as Json);
+  Future<Reminders> setChildReminders(String profileId, bool on, String time) async => Reminders.fromJson(
+    await _send('PUT', '/parent/profiles/$profileId/reminders', {'on': on, 'time': time}) as Json,
+  );
+
+  Future<Goal?> childGoal(String profileId) async {
+    final g = (await get('/parent/profiles/$profileId/goal') as Json)['goal'];
+    return g == null ? null : Goal.fromJson(g as Json);
+  }
+
+  Future<Goal?> setChildGoal(String profileId, String title, int target) async {
+    final g = (await _send('PUT', '/parent/profiles/$profileId/goal', {
+      'title': title,
+      'target': target,
+    }) as Json)['goal'];
+    return g == null ? null : Goal.fromJson(g as Json);
+  }
+
+  Future<void> childGoalGiven(String profileId) => post('/parent/profiles/$profileId/goal/given');
+  Future<void> deleteChildGoal(String profileId) => _send('DELETE', '/parent/profiles/$profileId/goal');
+
+  Future<ExamPlan> examPlan(String subject) async =>
+      ExamPlan.fromJson(await get('/exam/plan?subject=$subject') as Json);
+  Future<RoundRun> startMock(String subject) async =>
+      RoundRun.fromJson(await post('/exam/mock', {'subject': subject}) as Json);
 
   Future<Book> book({Subject subject = Subject.math}) async =>
       Book.fromJson(await get('/learning/chapters?subject=${subject.name}') as Json);

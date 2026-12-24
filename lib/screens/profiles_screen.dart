@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../api/client.dart';
 import '../api/fun.dart';
 import '../api/models.dart';
+import '../api/habits.dart';
+import '../state/reminders.dart';
 import '../state/session.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -21,6 +23,13 @@ class ProfilesScreen extends ConsumerStatefulWidget {
 class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
   String? _error;
   String? _busyId;
+
+  @override
+  void initState() {
+    super.initState();
+    // The parent area: no learner's reminders stay on a shared tablet.
+    ReminderService.clear();
+  }
 
   Future<void> _enter(Profile p) async {
     setState(() {
@@ -259,15 +268,44 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
   final String _series = 'kntt';
   late bool _fun = widget.existing?.funEffects ?? true;
   late bool _league = widget.existing?.leagueOn ?? false;
+  // Reminders on the iPad and the parent's star goal (loaded when editing).
+  Reminders? _reminders;
+  bool _remindOn = false;
+  String _remindAt = '19:00';
+  Goal? _goal;
+  final _goalTitle = TextEditingController();
+  final _goalTarget = TextEditingController(text: '100');
   String? _error;
   bool _busy = false;
 
   bool get _editing => widget.existing != null;
 
   @override
+  void initState() {
+    super.initState();
+    final p = widget.existing;
+    if (p == null) return;
+    final api = ref.read(apiProvider);
+    api.childReminders(p.id).then((r) {
+      if (mounted) {
+        setState(() {
+          _reminders = r;
+          _remindOn = r.on;
+          _remindAt = r.time;
+        });
+      }
+    }, onError: (_) {});
+    api.childGoal(p.id).then((g) {
+      if (mounted) setState(() => _goal = g);
+    }, onError: (_) {});
+  }
+
+  @override
   void dispose() {
     _name.dispose();
     _year.dispose();
+    _goalTitle.dispose();
+    _goalTarget.dispose();
     super.dispose();
   }
 
@@ -297,6 +335,22 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
           funEffects: _fun != old.funEffects ? _fun : null,
         );
         if (_league != old.leagueOn) await api.setChildLeague(old.id, _league);
+        final r = _reminders;
+        if (r != null && (r.on != _remindOn || r.time != _remindAt)) {
+          await api.setChildReminders(old.id, _remindOn, _remindAt);
+        }
+        final title = _goalTitle.text.trim();
+        if (title.isNotEmpty) {
+          final target = int.tryParse(_goalTarget.text.trim()) ?? 0;
+          if (target < 10 || target > 1000) {
+            setState(() {
+              _busy = false;
+              _error = 'Số sao của mục tiêu từ 10 đến 1000.';
+            });
+            return;
+          }
+          await api.setChildGoal(old.id, title, target);
+        }
       } else {
         await api.createProfile(_name.text.trim(), year, _grade, _series);
       }
@@ -411,6 +465,69 @@ class _ProfileDialogState extends ConsumerState<_ProfileDialog> {
                 'Thi điểm luyện tập với các bạn cùng lớp. Các bạn khác chỉ thấy một biệt danh tự đặt, '
                 'không thấy tên thật, trường hay ảnh, và không nhắn tin được cho nhau. Tắt được bất cứ lúc nào.',
               ),
+            ),
+            if (_reminders != null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _remindOn,
+                onChanged: (v) => setState(() => _remindOn = v),
+                title: const Text('Nhắc con ôn bài mỗi ngày trên iPad'),
+                subtitle: const Text(
+                  'Một thông báo mỗi ngày, chỉ trong 16:00–20:30, không nhắc nếu hôm đó con đã học.',
+                ),
+                secondary: _remindOn
+                    ? DropdownButton<String>(
+                        value: _remindAt,
+                        onChanged: (v) => setState(() => _remindAt = v ?? _remindAt),
+                        items: [
+                          for (final t in const [
+                            '16:00',
+                            '16:30',
+                            '17:00',
+                            '17:30',
+                            '18:00',
+                            '18:30',
+                            '19:00',
+                            '19:30',
+                            '20:00',
+                            '20:30',
+                          ])
+                            DropdownMenuItem(value: t, child: Text(t)),
+                        ],
+                      )
+                    : null,
+              ),
+            const SizedBox(height: 8),
+            const Text('🎯 Mục tiêu và phần thưởng', style: TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              _goal == null
+                  ? 'Đặt phần thưởng thật khi con đủ số sao, ví dụ «Đi công viên cuối tuần». Sao tính từ lúc đặt.'
+                  : 'Hiện tại: «${_goal!.title}» ${_goal!.have}/${_goal!.target} ⭐'
+                        '${_goal!.done ? ' — đã đạt!' : ''}. Nhập mục tiêu mới để thay.',
+              style: const TextStyle(color: C.sub, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _goalTitle,
+                    maxLength: 80,
+                    decoration: const InputDecoration(labelText: 'Phần thưởng', counterText: ''),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    controller: _goalTarget,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(labelText: 'Số sao'),
+                  ),
+                ),
+              ],
             ),
           ],
           if (_error != null) ...[const SizedBox(height: 14), Notice(_error!)],
@@ -537,14 +654,17 @@ class _ChallengeNoticesState extends ConsumerState<_ChallengeNotices> {
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Notice(
-            '🏆 ${c.name} đã làm xong «${c.title}». Phần thưởng đã hứa: ${c.challenge}',
+            c.kind == 'goal'
+                ? '🎯 ${c.name} đã đủ sao cho mục tiêu: ${c.title} (${c.challenge})'
+                : '🏆 ${c.name} đã làm xong «${c.title}». Phần thưởng đã hứa: ${c.challenge}',
             tone: Tone.warn,
             action: TextButton(
               onPressed: () async {
-                await ref.read(apiProvider).challengeSeen(c.id);
+                final api = ref.read(apiProvider);
+                await (c.kind == 'goal' ? api.childGoalGiven(c.profileId) : api.challengeSeen(c.id));
                 if (mounted) setState(() => _list = [..._list.where((x) => x.id != c.id)]);
               },
-              child: const Text('Đã biết'),
+              child: Text(c.kind == 'goal' ? '🎁 Đã trao thưởng' : 'Đã biết'),
             ),
           ),
         ),

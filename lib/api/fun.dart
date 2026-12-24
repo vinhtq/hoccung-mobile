@@ -1,6 +1,7 @@
 // Games (backend app/learning/fun.py): daily quests, streak, weekly chest, the map with a boss per
 // stage, "Giải nhanh 60 giây", mini-game cards and interests. Same data as the web app's lib/api.ts.
 
+import 'habits.dart';
 import 'models.dart';
 
 class Quest {
@@ -52,7 +53,14 @@ class FunToday {
       chestClaimed = (j['chest'] as Json)['claimed'] as bool,
       best = (j['best'] as Json? ?? {}).map((k, v) => MapEntry(k, (v as num).toInt())),
       exam = j['exam'] == null ? null : Exam.fromJson(j['exam'] as Json),
-      interests = [for (final i in j['interests'] as List? ?? []) Interest.fromJson(i as Json)];
+      interests = [for (final i in j['interests'] as List? ?? []) Interest.fromJson(i as Json)],
+      review = j['review'] == null ? null : ReviewState.fromJson(j['review'] as Json),
+      mistakesOpen = (j['mistakes'] as Json?)?['open'] as int? ?? 0,
+      mistakesReady = (j['mistakes'] as Json?)?['ready'] as int? ?? 0,
+      goal = j['goal'] == null ? null : Goal.fromJson(j['goal'] as Json),
+      wear = wearFrom(j['wear']),
+      balance = j['balance'] as int? ?? 0,
+      examPlan = j['exam_plan'] as bool? ?? false;
   final bool fun;
   final List<Quest> quests;
   final int bonusStars;
@@ -68,6 +76,13 @@ class FunToday {
   final Map<String, int> best;
   final Exam? exam;
   final List<Interest> interests;
+  final ReviewState? review;
+  final int mistakesOpen;
+  final int mistakesReady;
+  final Goal? goal;
+  final Wear wear;
+  final int balance;
+  final bool examPlan;
 }
 
 class StageSkill {
@@ -138,8 +153,13 @@ class GameRun {
 class RunResult {
   RunResult.fromJson(Json j)
     : kind = j['kind'] as String,
-      score = j['score'] as int? ?? 0,
-      best = j['best'] as int? ?? 0,
+      score = (j['score'] as num? ?? 0).toInt(),
+      mark = (j['score'] as num? ?? 0).toDouble(),
+      best = (j['best'] as num? ?? 0).toInt(),
+      bestMark = (j['best'] as num? ?? 0).toDouble(),
+      total = j['total'] as int? ?? 0,
+      right = j['right'] as int? ?? 0,
+      fixed = [for (final f in j['fixed'] as List? ?? []) f as String],
       newBest = j['new_best'] as bool? ?? false,
       won = j['won'] as bool? ?? false,
       hits = j['hits'] as int? ?? 0,
@@ -147,7 +167,16 @@ class RunResult {
       reward = j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json);
   final String kind;
   final int score;
+
+  /// A mock test's mark out of 10 (quarter points).
+  final double mark;
   final int best;
+  final double bestMark;
+  final int total;
+  final int right;
+
+  /// Mistakes the round cleared from the notebook.
+  final List<String> fixed;
   final bool newBest;
   final bool won;
   final int hits;
@@ -168,10 +197,16 @@ class CardPair {
 
 class ChallengeNotice {
   ChallengeNotice.fromJson(Json j)
-    : id = j['id'] as String,
+    : kind = j['kind'] as String? ?? 'challenge',
+      profileId = j['profile_id'] as String? ?? '',
+      id = j['id'] as String,
       name = j['name'] as String,
       title = j['title'] as String,
       challenge = j['challenge'] as String;
+
+  /// challenge: a homework set's promised reward; goal: the parent's star goal reached.
+  final String kind;
+  final String profileId;
   final String id;
   final String name;
   final String title;

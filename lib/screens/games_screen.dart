@@ -9,6 +9,7 @@ import '../state/session.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/games.dart';
+import '../widgets/habits.dart';
 import '../widgets/league.dart';
 
 const _speedSubjects = [Subject.math, Subject.physics, Subject.chemistry, Subject.english];
@@ -51,6 +52,10 @@ class _Flip extends _Playing {
 
 class _Formulas extends _Playing {
   const _Formulas();
+}
+
+class _Review extends _Playing {
+  const _Review();
 }
 
 /// Vui chơi (lớp 1–5) / Thử thách (lớp 6+): today's quests, the streak, the weekly chest, the map of the
@@ -157,7 +162,16 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
                       style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
                     ),
                     if (_error != null) ...[const SizedBox(height: 12), Notice(_error!)],
-                    if (_today != null) ...[const SizedBox(height: 16), _todayPanel(_today!, fun)],
+                    if (_today != null) ...[
+                      const SizedBox(height: 16),
+                      HabitCards(today: _today!, onReview: () => setState(() => _playing = const _Review())),
+                      if (_today!.goal != null) ...[
+                        const SizedBox(height: 12),
+                        GoalBar(goal: _today!.goal!, fun: fun),
+                      ],
+                      const SizedBox(height: 16),
+                      _todayPanel(_today!, fun),
+                    ],
                     const SizedBox(height: 16),
                     const LeaguePanel(),
                     const SizedBox(height: 28),
@@ -302,6 +316,12 @@ class _GamesScreenState extends ConsumerState<GamesScreen> {
               _Match(:final kind) => WordMatch(kind: kind, subject: _subject, grade: grade, onEnd: _onEnd),
               _Flip(:final kind) => FlipCards(kind: kind, subject: _subject, grade: grade, onEnd: _onEnd),
               _Formulas() => FormulaCards(subject: _subject, grade: grade, onEnd: _onEnd),
+              _Review() => RoundPlayer(
+                start: (api) => api.startReview(),
+                title: '🧠 Ôn 5 phút',
+                fun: fun,
+                onEnd: _onEnd,
+              ),
             },
           ),
       ],

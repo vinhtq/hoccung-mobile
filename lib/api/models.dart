@@ -67,8 +67,14 @@ class Reward {
       stars = j['stars'] as int? ?? 0,
       nextStickerIn = j['next_sticker_in'] as int? ?? 0,
       sticker = j['sticker'] == null ? null : Sticker.fromJson(j['sticker'] as Json),
+      goalDone = (j['goal_done'] as Json?)?['title'] as String?,
+      goalTarget = (j['goal_done'] as Json?)?['target'] as int?,
       fun = j['fun'] as bool? ?? false;
   final int added;
+
+  /// This reward reached the parent's goal (its title and stars).
+  final String? goalDone;
+  final int? goalTarget;
   final int stars;
   final int nextStickerIn;
   final Sticker? sticker;
@@ -391,7 +397,12 @@ class AttemptResult {
       mastery = j['mastery'] == null ? null : Mastery.fromJson(j['mastery'] as Json),
       solution = j['solution'] == null ? null : Solution.fromJson(j['solution'] as Json),
       reward = j['reward'] == null ? null : Reward.fromJson(j['reward'] as Json),
-      challengeDone = (j['challenge_done'] as Json?)?['challenge'] as String?;
+      challengeDone = (j['challenge_done'] as Json?)?['challenge'] as String?,
+      mistakeStreak = (j['mistake'] as Json?)?['streak'] as int?,
+      mistakeNeed = (j['mistake'] as Json?)?['need'] as int?,
+      mistakeFixed = (j['mistake'] as Json?)?['fixed'] == true
+          ? (j['mistake'] as Json)['name'] as String? ?? ''
+          : null;
 
   final bool invalid;
   final String feedback;
@@ -405,6 +416,11 @@ class AttemptResult {
 
   /// This answer finished a parent's challenge set: the promised reward.
   final String? challengeDone;
+
+  /// The mistake notebook: right in a row so far out of the need; the topic's name once fixed.
+  final int? mistakeStreak;
+  final int? mistakeNeed;
+  final String? mistakeFixed;
 }
 
 class SkillProgress {

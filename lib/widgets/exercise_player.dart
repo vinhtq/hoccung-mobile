@@ -230,6 +230,20 @@ class _ExercisePlayerState extends ConsumerState<ExercisePlayer> {
             '🏆 Bạn đã hoàn thành thử thách của bố mẹ! Phần thưởng: ${r.challengeDone}. '
                 'Bố mẹ đã nhận được thông báo.',
           );
+        } else if (r.reward?.goalDone != null) {
+          _notice = (
+            Tone.warn,
+            '🎉 Bạn đã đủ ${r.reward!.goalTarget} ⭐ cho mục tiêu “${r.reward!.goalDone}”! '
+                'Bố mẹ đã nhận được thông báo.',
+          );
+        } else if (r.mistakeFixed != null) {
+          _notice = (Tone.warn, '📒 Đã sửa xong lỗi sai “${r.mistakeFixed}” trong sổ tay! +⭐');
+        } else if (r.mistakeStreak != null && r.correct) {
+          _notice = (
+            Tone.warn,
+            '📒 Sổ tay lỗi sai: đúng ${r.mistakeStreak}/${r.mistakeNeed} lần liên tiếp, '
+                'thêm một lần nữa là xoá được lỗi này!',
+          );
         }
       });
       Rewards.show(r.reward);
